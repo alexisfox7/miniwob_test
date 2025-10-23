@@ -60,7 +60,8 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
     env = MiniWoBEnvWrapper(
         task_id=task_id,
         seed=cfg.get("seed", 0) + episode_num,
-        render_size=tuple(cfg.get("render_size", [1024, 768]))
+        render_size=tuple(cfg.get("render_size", [1024, 768])),
+        headless=cfg.get("headless", False)  # Default: show browser
     )
 
     # Initialize agent
@@ -95,20 +96,30 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
         # Get agent's prediction
         screenshot = obs["screenshot"]
         instruction = obs["instruction"]
+        # Get actual screenshot dimensions for coordinate conversion
+        actual_width = obs.get("screen_width", cfg["render_size"][0])
+        actual_height = obs.get("screen_height", cfg["render_size"][1])
 
         try:
-            response, pyauto = agent.predict(instruction, {"screenshot": screenshot})
+            # Pass screenshot with actual dimensions for proper coordinate conversion
+            obs_dict = {
+                "screenshot": screenshot,
+                "screen_width": actual_width,
+                "screen_height": actual_height
+            }
+            response, pyauto = agent.predict(instruction, obs_dict)
             logger.info(f"Agent response: {response}")
             logger.info(f"PyAutoGUI actions: {pyauto}")
+            logger.info(f"Using screen dimensions: {actual_width}x{actual_height}")
         except Exception as e:
             logger.error(f"Error getting agent prediction: {e}")
             break
 
-        # Parse pyautogui actions to environment actions
+        # Parse pyautogui actions to environment actions using ACTUAL screenshot dimensions
         env_actions = parse_pyautogui_to_env(
             pyauto,
-            cfg["render_size"][0],
-            cfg["render_size"][1]
+            actual_width,
+            actual_height
         )
 
         if not env_actions:

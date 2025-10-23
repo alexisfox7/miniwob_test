@@ -13,7 +13,7 @@ from PIL import Image
 class MiniWoBEnvWrapper:
     """Wrapper for MiniWoB++ environment that provides screenshot and instruction interface."""
 
-    def __init__(self, task_id: str, seed: int = 0, render_size: Tuple[int, int] = (1024, 768)):
+    def __init__(self, task_id: str, seed: int = 0, render_size: Tuple[int, int] = (1024, 768), headless: bool = False):
         """
         Initialize MiniWoB++ environment wrapper.
 
@@ -21,10 +21,12 @@ class MiniWoBEnvWrapper:
             task_id: The MiniWoB++ task identifier (e.g., "click-button-v1")
             seed: Random seed for reproducibility
             render_size: (width, height) of the rendered screenshot
+            headless: Whether to run browser in headless mode (default: False to show browser)
         """
         self.task_id = task_id
         self.seed = seed
         self.render_size = render_size
+        self.headless = headless
 
         # Initialize the MiniWoB++ environment
         # Using the browsergym or miniwob environment
@@ -34,7 +36,7 @@ class MiniWoBEnvWrapper:
 
             # MINIWOB_URL should be set in .env file
             env_name = f"browsergym/miniwob.{task_id}"
-            self.env = gym.make(env_name, headless=True)
+            self.env = gym.make(env_name, headless=headless)
         except ImportError:
             # Fall back to direct miniwob++
             try:
@@ -76,12 +78,19 @@ class MiniWoBEnvWrapper:
         # Extract instruction from info
         instruction = self._extract_instruction(obs, info)
 
-        # Get screenshot (now that current_obs is set)
+        # Get screenshot bytes
         screenshot_bytes = self._get_screenshot()
+
+        # Get dimensions from the actual screenshot bytes (not from obs array)
+        # to ensure consistency between what we show the agent and what coordinates mean
+        img = Image.open(io.BytesIO(screenshot_bytes))
+        actual_width, actual_height = img.size
 
         return {
             "instruction": instruction,
             "screenshot": screenshot_bytes,
+            "screen_width": actual_width,
+            "screen_height": actual_height,
             "info": info,
         }
 
@@ -97,10 +106,7 @@ class MiniWoBEnvWrapper:
         Returns:
             Dictionary containing observation, reward, done, info
         """
-        # Convert our action format to the environment's expected format
-        env_action = self._convert_action(action)
-
-        # Handle special actions
+        # Handle special actions before converting
         if action.get("type") == "wait":
             # For wait, we just take a no-op action
             import time
@@ -129,8 +135,13 @@ class MiniWoBEnvWrapper:
                 "info": {},
             }
 
+        # Convert our action format to the environment's expected format
+        env_action = self._convert_action(action)
+        print(f"Debug: Sending action to env: {env_action}")
+
         # Execute the action
         obs, reward, terminated, truncated, info = self.env.step(env_action)
+        print(f"Debug: Got reward: {reward}, done: {terminated or truncated}")
 
         self.current_obs = obs
         self.last_reward = reward
@@ -142,55 +153,214 @@ class MiniWoBEnvWrapper:
         # Extract instruction
         instruction = self._extract_instruction(obs, info)
 
+        # Get dimensions from the actual screenshot bytes
+        img = Image.open(io.BytesIO(screenshot_bytes))
+        actual_width, actual_height = img.size
+
         return {
             "instruction": instruction,
             "screenshot": screenshot_bytes,
+            "screen_width": actual_width,
+            "screen_height": actual_height,
             "reward": reward,
             "done": self.done,
             "info": info,
         }
 
     def _convert_action(self, action: Dict):
-        """Convert our action format to environment's format."""
+        """
+        Convert our action format to environment's format.
+
+        BrowserGym supports coordinate-based actions directly!
+        We need to scale from screenshot coordinates to viewport coordinates.
+        """
         action_type = action.get("type")
 
-        # BrowserGym uses string actions
         if action_type == "click":
             x, y = action.get("x", 0), action.get("y", 0)
-            # BrowserGym expects: "click('x', 'y')" or "click(x, y)"
-            return f"click({x}, {y})"
+
+            # MiniWoB uses JavaScript events, so we need bid-based clicks
+            # mouse_click doesn't work because MiniWoB listens for JS events, not DOM events
+            element_bid = self._find_element_at_coords(x, y)
+
+            if element_bid is not None:
+                print(f"Click: screenshot ({x}, {y}) -> bid={element_bid}")
+                return f"click(\"{element_bid}\")"
+            else:
+                print(f"Warning: No clickable element found at ({x}, {y})")
+                return "noop()"
 
         elif action_type == "type":
             text = action.get("text", "")
-            # BrowserGym expects send_keys for typing text
-            return f"send_keys('{text}')"
+            escaped_text = text.replace("'", "\\'")
+            return f"keyboard_type('{escaped_text}')"
 
         elif action_type == "key":
             keys = action.get("keys", [])
-            # BrowserGym expects: "press('key')"
             if keys:
-                return f"press('{keys[0]}')"
+                return f"keyboard_press('{keys[0]}')"
 
         elif action_type == "scroll":
             dy = action.get("dy", 0)
-            return f"scroll({dy})"
+            dx = action.get("dx", 0)
+            return f"scroll({dx}, {dy})"
 
         # Default to no-op
         return "noop()"
 
-    def _get_screenshot(self) -> bytes:
-        """Get screenshot as PNG bytes."""
+    def _screenshot_to_viewport_coords(self, x: int, y: int) -> tuple:
+        """
+        Convert screenshot coordinates to viewport coordinates.
+
+        Args:
+            x, y: Coordinates in screenshot space
+
+        Returns:
+            (viewport_x, viewport_y): Coordinates in viewport space
+        """
         try:
-            # For browsergym, try to get screenshot directly from the browser page
             if hasattr(self.env, 'unwrapped') and hasattr(self.env.unwrapped, 'page'):
                 page = self.env.unwrapped.page
-                if page is not None:
-                    screenshot_bytes = page.screenshot()
-                    return screenshot_bytes
+                if page is None:
+                    return x, y
 
-            # For browsergym, screenshot is in the observation
+                # Get viewport and screenshot sizes
+                viewport = page.viewport_size
+                viewport_width, viewport_height = viewport['width'], viewport['height']
+
+                # Get screenshot size
+                if self.current_obs and isinstance(self.current_obs, dict) and "screenshot" in self.current_obs:
+                    screenshot = self.current_obs["screenshot"]
+                    if hasattr(screenshot, 'shape'):
+                        screenshot_height, screenshot_width = screenshot.shape[:2]
+                    else:
+                        screenshot_width, screenshot_height = viewport_width, viewport_height
+                else:
+                    screenshot_width, screenshot_height = viewport_width, viewport_height
+
+                # Scale from screenshot to viewport
+                scale_x = viewport_width / screenshot_width
+                scale_y = viewport_height / screenshot_height
+
+                viewport_x = x * scale_x
+                viewport_y = y * scale_y
+
+                return viewport_x, viewport_y
+
+        except Exception as e:
+            print(f"Error converting coordinates: {e}")
+            return x, y
+
+        return x, y
+
+    def _find_element_at_coords(self, x: int, y: int):
+        """
+        Find the element bid at the given pixel coordinates.
+
+        IMPORTANT: Coordinates are in screenshot space, but DOM bounding boxes
+        are in viewport space. Must scale coordinates to match!
+
+        Returns the bid of the element, or None if no element found.
+        """
+        try:
+            if hasattr(self.env, 'unwrapped') and hasattr(self.env.unwrapped, 'page'):
+                page = self.env.unwrapped.page
+                if page is None:
+                    return None
+
+                # Get viewport size and screenshot size to calculate scaling
+                viewport = page.viewport_size
+                viewport_width, viewport_height = viewport['width'], viewport['height']
+
+                # Get screenshot size from current observation
+                if self.current_obs and isinstance(self.current_obs, dict) and "screenshot" in self.current_obs:
+                    screenshot = self.current_obs["screenshot"]
+                    if hasattr(screenshot, 'shape'):
+                        # numpy array
+                        screenshot_height, screenshot_width = screenshot.shape[:2]
+                    else:
+                        # Fallback - no scaling
+                        screenshot_width, screenshot_height = viewport_width, viewport_height
+                else:
+                    screenshot_width, screenshot_height = viewport_width, viewport_height
+
+                # Scale click coordinates from screenshot space to viewport/DOM space
+                scale_x = viewport_width / screenshot_width
+                scale_y = viewport_height / screenshot_height
+
+                dom_x = x * scale_x
+                dom_y = y * scale_y
+
+                print(f"Coordinate scaling: screenshot ({x}, {y}) -> DOM ({dom_x:.1f}, {dom_y:.1f}) (scale: {scale_x:.3f}, {scale_y:.3f})")
+
+                # Get all elements with bid attribute
+                elements = page.query_selector_all('[bid]')
+
+                # Find the SMALLEST element whose bounding box contains the click point
+                # (to get the most specific/innermost element, not a container)
+                best_element = None
+                best_area = float('inf')
+                best_distance = float('inf')
+                fallback_element = None
+                fallback_distance = float('inf')
+
+                for element in elements:
+                    try:
+                        box = element.bounding_box()
+                        if box is None:
+                            continue
+
+                        # Check if DOM point is inside bounding box (box is in DOM coords)
+                        if (box['x'] <= dom_x <= box['x'] + box['width'] and
+                            box['y'] <= dom_y <= box['y'] + box['height']):
+                            # Point is inside - prefer the smallest containing element
+                            area = box['width'] * box['height']
+                            if area < best_area:
+                                best_area = area
+                                best_element = element
+
+                        # Also calculate distance to center for fallback
+                        center_x = box['x'] + box['width'] / 2
+                        center_y = box['y'] + box['height'] / 2
+                        distance = ((dom_x - center_x) ** 2 + (dom_y - center_y) ** 2) ** 0.5
+
+                        if distance < fallback_distance:
+                            fallback_distance = distance
+                            fallback_element = element
+
+                    except Exception:
+                        continue
+
+                # Use the smallest containing element
+                if best_element is not None:
+                    bid = best_element.get_attribute('bid')
+                    print(f"Found element at ({x}, {y}): bid={bid}, area={best_area:.0f}px²")
+                    return bid
+
+                # If no element contains the point, use the closest one
+                if fallback_element is not None and fallback_distance < 100:  # Within 100px
+                    bid = fallback_element.get_attribute('bid')
+                    print(f"No element at ({x}, {y}), using nearest element (bid={bid}, distance={fallback_distance:.1f}px)")
+                    return bid
+
+                return None
+
+        except Exception as e:
+            print(f"Error finding element at ({x}, {y}): {e}")
+            return None
+
+    def _get_screenshot(self) -> bytes:
+        """
+        Get screenshot as PNG bytes.
+
+        IMPORTANT: Use obs["screenshot"] if available, as that's the coordinate
+        system the environment uses for clicks!
+        """
+        try:
+            # For browsergym, screenshot is in the observation - USE THIS FIRST!
+            # This is critical because the environment's click coordinates
+            # are relative to obs["screenshot"], not page.screenshot()
             if self.current_obs is not None and isinstance(self.current_obs, dict):
-                # Try to get screenshot from observation
                 if "screenshot" in self.current_obs:
                     screenshot = self.current_obs["screenshot"]
 
@@ -211,6 +381,14 @@ class MiniWoBEnvWrapper:
                         buffer = io.BytesIO()
                         img.save(buffer, format="PNG")
                         return buffer.getvalue()
+
+            # Fallback: try to get screenshot directly from the browser page
+            # (but this may have different dimensions than what env expects!)
+            if hasattr(self.env, 'unwrapped') and hasattr(self.env.unwrapped, 'page'):
+                page = self.env.unwrapped.page
+                if page is not None:
+                    screenshot_bytes = page.screenshot()
+                    return screenshot_bytes
 
             # Try standard render method (will likely fail for browsergym)
             screenshot = self.env.render()

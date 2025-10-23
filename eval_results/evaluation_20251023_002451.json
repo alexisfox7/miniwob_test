@@ -1,0 +1,107 @@
+{
+  "timestamp": "20251023_002451",
+  "num_tasks": 3,
+  "num_episodes_per_task": 2,
+  "total_episodes": 6,
+  "overall_metrics": {
+    "success_rate": 1.0,
+    "avg_reward": 1.0,
+    "avg_steps": 2.1666666666666665
+  },
+  "task_summaries": [
+    {
+      "task_id": "click-button",
+      "num_episodes": 2,
+      "success_rate": 1.0,
+      "avg_reward": 1.0,
+      "avg_steps": 1.0
+    },
+    {
+      "task_id": "click-button-sequence",
+      "num_episodes": 2,
+      "success_rate": 1.0,
+      "avg_reward": 1.0,
+      "avg_steps": 2.0
+    },
+    {
+      "task_id": "click-checkboxes",
+      "num_episodes": 2,
+      "success_rate": 1.0,
+      "avg_reward": 1.0,
+      "avg_steps": 3.5
+    }
+  ],
+  "all_results": [
+    {
+      "task_id": "click-button",
+      "steps": 1,
+      "total_reward": 1.0,
+      "success": true,
+      "duration_seconds": 3.583789,
+      "timestamp": "2025-10-23T00:24:51.122747"
+    },
+    {
+      "task_id": "click-button",
+      "steps": 1,
+      "total_reward": 1.0,
+      "success": true,
+      "duration_seconds": 2.789616,
+      "timestamp": "2025-10-23T00:24:54.707278"
+    },
+    {
+      "task_id": "click-button-sequence",
+      "steps": 2,
+      "total_reward": 1.0,
+      "success": true,
+      "duration_seconds": 4.889638,
+      "timestamp": "2025-10-23T00:24:57.497527"
+    },
+    {
+      "task_id": "click-button-sequence",
+      "steps": 2,
+      "total_reward": 1.0,
+      "success": true,
+      "duration_seconds": 6.272273,
+      "timestamp": "2025-10-23T00:25:02.388279"
+    },
+    {
+      "task_id": "click-checkboxes",
+      "steps": 2,
+      "total_reward": 1.0,
+      "success": true,
+      "duration_seconds": 5.631687,
+      "timestamp": "2025-10-23T00:25:08.661415"
+    },
+    {
+      "task_id": "click-checkboxes",
+      "steps": 5,
+      "total_reward": 1.0,
+      "success": true,
+      "duration_seconds": 13.745458,
+      "timestamp": "2025-10-23T00:25:14.293930"
+    }
+  ],
+  "config": {
+    "seed": 0,
+    "render_size": [
+      1024,
+      768
+    ],
+    "api_backend": "openai",
+    "model": "qwen/qwen3-vl-8b-instruct",
+    "history_n": 4,
+    "coordinate_type": "relative",
+    "enable_thinking": false,
+    "thinking_budget": 32768,
+    "max_steps": 30,
+    "tasks": [
+      "click-button-v1",
+      "click-test-v1",
+      "enter-text-v1"
+    ],
+    "log_dir": "logs",
+    "max_tokens": 4096,
+    "top_p": 0.9,
+    "temperature": 0.0
+  }
+}

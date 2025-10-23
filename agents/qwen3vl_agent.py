@@ -33,20 +33,24 @@ def encode_image(image_content):
 
 def process_image(image_bytes):
     """
-    Process an image for Qwen VL models (thinking variant).
-    Uses a tighter resize cap consistent with the thinking DUN agent.
+    Process an image for Qwen VL models.
+    For small images (like MiniWoB), don't resize to avoid aspect ratio distortion.
     """
     image = Image.open(BytesIO(image_bytes))
     width, height = image.size
+    current_pixels = width * height
+    max_pixels = 16 * 16 * 4 * 12800
 
-    resized_height, resized_width = smart_resize(
-        height=height,
-        width=width,
-        factor=32,
-        max_pixels=16 * 16 * 4 * 12800,
-    )
-
-    image = image.resize((resized_width, resized_height))
+    # Only resize if image is too large
+    # For MiniWoB (typically ~500x300 = 150K pixels), no resize needed
+    if current_pixels > max_pixels:
+        resized_height, resized_width = smart_resize(
+            height=height,
+            width=width,
+            factor=32,
+            max_pixels=max_pixels,
+        )
+        image = image.resize((resized_width, resized_height))
 
     buffer = BytesIO()
     image.save(buffer, format="PNG")
@@ -104,19 +108,23 @@ class Qwen3VLAgent:
         """
         screenshot_bytes = obs["screenshot"]
 
-        image = Image.open(BytesIO(screenshot_bytes))
-        width, height = image.size
-        print(f"Original screen resolution: {width}x{height}")
+        # Get actual screen dimensions for coordinate conversion
+        # These should come from the environment
+        screen_width = obs.get("screen_width")
+        screen_height = obs.get("screen_height")
 
+        # If not provided, extract from screenshot image
+        if screen_width is None or screen_height is None:
+            image = Image.open(BytesIO(screenshot_bytes))
+            screen_width, screen_height = image.size
+
+        print(f"Screen resolution: {screen_width}x{screen_height}")
+
+        # Process/resize image for the model
         processed_image = process_image(screenshot_bytes)
-        processed_img = Image.open(
-            BytesIO(base64.b64decode(processed_image))
-        )
+        processed_img = Image.open(BytesIO(base64.b64decode(processed_image)))
         processed_width, processed_height = processed_img.size
-        print(
-            "Processed image resolution: "
-            f"{processed_width}x{processed_height}"
-        )
+        print(f"Processed image resolution: {processed_width}x{processed_height}")
 
         self.screenshots.append(processed_image)
 
@@ -136,9 +144,9 @@ class Qwen3VLAgent:
             "* This is an interface to a desktop GUI. You do not have access to a terminal or applications menu. You must click on desktop icons to start applications.",
             "* Some applications may take time to start or process actions, so you may need to wait and take successive screenshots to see the results of your actions. E.g. if you click on Firefox and a window doesn't open, try wait and taking another screenshot.",
             (
-                f"* The screen's resolution is {processed_width}x{processed_height}."
+                f"* The screen's resolution is {processed_width}x{processed_height}. Output coordinates in pixels."
                 if self.coordinate_type == "absolute"
-                else "* The screen's resolution is 1000x1000."
+                else "* Output coordinates in the range 0-999 for both x and y."
             ),
             "* Whenever you intend to move the cursor to click on an element like an icon, you should consult a screenshot to determine the coordinates of the element before moving the cursor.",
             "* If you tried clicking on a program or link but it failed to load even after waiting, try adjusting your cursor position so that the tip of the cursor visually falls on the element that you want to click.",
@@ -339,8 +347,8 @@ Previous actions:
 
         low_level_instruction, pyautogui_code = self.parse_response(
             response,
-            width,
-            height,
+            screen_width,
+            screen_height,
             processed_width,
             processed_height,
         )
@@ -355,13 +363,20 @@ Previous actions:
     def parse_response(
         self,
         response: str,
-        original_width: int = None,
-        original_height: int = None,
+        screen_width: int = None,
+        screen_height: int = None,
         processed_width: int = None,
         processed_height: int = None,
     ) -> Tuple[str, List[str]]:
         """
-        Parse LLM response and convert it to low level action and pyautogui code.
+        Parse LLM response and convert coordinates to screen pixels.
+
+        Args:
+            response: Model output text
+            screen_width: Actual screen width in pixels
+            screen_height: Actual screen height in pixels
+            processed_width: Processed image width (what model saw)
+            processed_height: Processed image height (what model saw)
         """
         low_level_instruction = ""
         pyautogui_code: List[str] = []
@@ -370,19 +385,24 @@ Previous actions:
             return low_level_instruction, pyautogui_code
 
         def adjust_coordinates(x: float, y: float) -> Tuple[int, int]:
-            if not (original_width and original_height):
+            """Convert model coordinates to screen pixel coordinates."""
+            if not (screen_width and screen_height):
                 return int(x), int(y)
-            if self.coordinate_type == "absolute":
-                # scale from processed pixels to original
+
+            if self.coordinate_type == "relative":
+                # Model outputs coordinates in 0-999 range
+                # Scale to actual screen dimensions
+                x_screen = int((x / 999.0) * screen_width)
+                y_screen = int((y / 999.0) * screen_height)
+                return x_screen, y_screen
+            else:
+                # Model outputs coordinates in processed image pixels
+                # Scale from processed image to actual screen
                 if processed_width and processed_height:
-                    x_scale = original_width / processed_width
-                    y_scale = original_height / processed_height
-                    return int(x * x_scale), int(y * y_scale)
+                    x_screen = int((x / processed_width) * screen_width)
+                    y_screen = int((y / processed_height) * screen_height)
+                    return x_screen, y_screen
                 return int(x), int(y)
-            # relative: scale from 0..999 grid
-            x_scale = original_width / 999
-            y_scale = original_height / 999
-            return int(x * x_scale), int(y * y_scale)
 
         def process_tool_call(json_str: str) -> None:
             try:
