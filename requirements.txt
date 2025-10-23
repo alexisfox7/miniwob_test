@@ -1,23 +1,15 @@
 # Core dependencies
-gymnasium>=0.29.0
 numpy>=1.24.0
 Pillow>=10.0.0
 pyyaml>=6.0
 python-dotenv>=1.0.0
 
-# MiniWoB++ environment (requires Python 3.10+)
-browsergym-miniwob>=0.1.0
-playwright>=1.40.0
+# Native MiniWoB++ environment
+miniwob>=0.1.0
 
-# Alternative: Original MiniWoB++ (for Python 3.9)
-# miniwob>=0.1.0
-
-# LLM API dependencies
+# LLM API dependencies (OpenRouter)
 openai>=1.0.0
 backoff>=2.2.0
 
-# Google API (optional, for error handling)
-google-api-core>=2.11.0
-
-# Additional dependencies from qwen3vl_agent
+# Additional dependencies
 requests>=2.31.0

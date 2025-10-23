@@ -1,4 +1,0 @@
-task,success_rate,avg_reward,avg_steps,num_episodes
-click-button,1.0000,1.0000,1.00,2
-click-button-sequence,1.0000,1.0000,2.00,2
-click-checkboxes,1.0000,1.0000,3.50,2

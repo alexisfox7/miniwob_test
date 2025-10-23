@@ -22,7 +22,7 @@ load_dotenv()
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from agents.qwen3vl_agent import Qwen3VLAgent
-from envs.miniwob_wrapper import MiniWoBEnvWrapper
+from envs.native_miniwob_wrapper import NativeMiniWoBWrapper
 from envs.miniwob_executor import parse_pyautogui_to_env
 from eval.metrics import EpisodeMeter, compute_metrics
 
@@ -56,23 +56,19 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
     """
     logger.info(f"Starting episode {episode_num} for task: {task_id}")
 
-    # Initialize environment
-    env = MiniWoBEnvWrapper(
+    # Initialize native MiniWoB++ environment (coordinate-based actions)
+    env = NativeMiniWoBWrapper(
         task_id=task_id,
         seed=cfg.get("seed", 0) + episode_num,
-        render_size=tuple(cfg.get("render_size", [1024, 768])),
-        headless=cfg.get("headless", False)  # Default: show browser
+        headless=cfg.get("headless", False)
     )
 
-    # Initialize agent
+    # Initialize agent (using OpenRouter API)
     agent = Qwen3VLAgent(
-        api_backend=cfg.get("api_backend", "dashscope"),
-        model=cfg.get("model", "qwen3-vl"),
+        model=cfg.get("model", "qwen/qwen3-vl-8b-instruct"),
         coordinate_type=cfg.get("coordinate_type", "relative"),
         history_n=cfg.get("history_n", 4),
-        enable_thinking=cfg.get("enable_thinking", False),
-        thinking_budget=cfg.get("thinking_budget", 32768),
-        max_tokens=cfg.get("max_tokens", 32768),
+        max_tokens=cfg.get("max_tokens", 4096),
         top_p=cfg.get("top_p", 0.9),
         temperature=cfg.get("temperature", 0.0),
     )
@@ -97,8 +93,9 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
         screenshot = obs["screenshot"]
         instruction = obs["instruction"]
         # Get actual screenshot dimensions for coordinate conversion
-        actual_width = obs.get("screen_width", cfg["render_size"][0])
-        actual_height = obs.get("screen_height", cfg["render_size"][1])
+        # Native MiniWoB++ uses 160x210 by default
+        actual_width = obs.get("screen_width", 160)
+        actual_height = obs.get("screen_height", 210)
 
         try:
             # Pass screenshot with actual dimensions for proper coordinate conversion
@@ -132,6 +129,9 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
 
             # Step environment
             obs = env.step(action)
+
+            # Log reward after each action
+            logger.info(f"After action reward: {obs.get('reward', 0.0)}, done: {obs.get('done', False)}")
 
             # Log step
             meter.log_step(step, action, obs)

@@ -1,8 +1,23 @@
-"""
-Qwen VL utilities for image processing.
-"""
+"""Image processing utilities for vision models."""
 
+import base64
 import math
+from io import BytesIO
+from PIL import Image
+
+
+def round_to_factor(value: int, factor: int) -> int:
+    """
+    Round value to nearest multiple of factor.
+
+    Args:
+        value: Value to round
+        factor: Factor to round to
+
+    Returns:
+        Rounded value
+    """
+    return max(factor, (value // factor) * factor)
 
 
 def smart_resize(height: int, width: int, factor: int = 32, max_pixels: int = 16 * 16 * 4 * 12800) -> tuple:
@@ -55,15 +70,48 @@ def smart_resize(height: int, width: int, factor: int = 32, max_pixels: int = 16
     return resized_height, resized_width
 
 
-def round_to_factor(value: int, factor: int) -> int:
+def encode_image(image_content: bytes) -> str:
     """
-    Round value to nearest multiple of factor.
+    Encode image bytes to base64 string.
 
     Args:
-        value: Value to round
-        factor: Factor to round to
+        image_content: Raw image bytes
 
     Returns:
-        Rounded value
+        Base64 encoded string
     """
-    return max(factor, (value // factor) * factor)
+    return base64.b64encode(image_content).decode("utf-8")
+
+
+def process_image(image_bytes: bytes) -> str:
+    """
+    Process an image for Qwen VL models.
+    For small images (like MiniWoB), don't resize to avoid aspect ratio distortion.
+
+    Args:
+        image_bytes: Raw image bytes (e.g., PNG screenshot)
+
+    Returns:
+        Base64 encoded processed image
+    """
+    image = Image.open(BytesIO(image_bytes))
+    width, height = image.size
+    current_pixels = width * height
+    max_pixels = 16 * 16 * 4 * 12800
+
+    # Only resize if image is too large
+    # For MiniWoB (typically ~500x300 = 150K pixels), no resize needed
+    if current_pixels > max_pixels:
+        resized_height, resized_width = smart_resize(
+            height=height,
+            width=width,
+            factor=32,
+            max_pixels=max_pixels,
+        )
+        image = image.resize((resized_width, resized_height))
+
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    processed_bytes = buffer.getvalue()
+
+    return base64.b64encode(processed_bytes).decode("utf-8")

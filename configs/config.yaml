@@ -1,22 +1,17 @@
 # MiniWoB++ Agent Configuration
+# Simplified for native MiniWoB++ with OpenRouter API
 
 # Random seed for reproducibility
 seed: 0
 
-# Screen resolution (width, height)
-render_size: [1024, 768]
-
-# Headless mode: set to true to hide browser, false to show it (default: false)
+# Headless mode: set to true to hide browser, false to show it
 headless: false
-
-# API backend: "dashscope" or "openai" (OpenRouter uses "openai")
-api_backend: "openai"
 
 # Model name (OpenRouter format: provider/model-name)
 # Examples:
 #   - "qwen/qwen3-vl-8b-instruct" (default - fast and cost-effective)
-#   - "qwen/qwen-2-vl-72b-instruct"
-#   - "anthropic/claude-3-5-sonnet"
+#   - "qwen/qwen-2-vl-72b-instruct" (better accuracy)
+#   - "anthropic/claude-3-5-sonnet" (best accuracy, expensive)
 #   - "openai/gpt-4-vision-preview"
 model: "qwen/qwen3-vl-8b-instruct"
 
@@ -26,20 +21,14 @@ history_n: 4
 # Coordinate type: "relative" (0-999 grid) or "absolute" (pixel coordinates)
 coordinate_type: "relative"
 
-# Enable thinking mode for DashScope (extended reasoning)
-enable_thinking: false
-
-# Thinking budget (tokens for reasoning)
-thinking_budget: 32768
-
 # Maximum steps per episode
 max_steps: 30
 
-# List of tasks to run
+# List of tasks to run (task names without -v1 suffix)
 tasks:
-  - "click-button-v1"
-  - "click-test-v1"
-  - "enter-text-v1"
+  - "click-button"
+  - "click-checkboxes"
+  - "click-link"
 
 # Logging configuration
 log_dir: "logs"
