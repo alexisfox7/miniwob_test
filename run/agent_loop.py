@@ -1,6 +1,5 @@
 """
-Main Agent Loop for MiniWoB++.
-Runs the Qwen3VL agent on MiniWoB++ tasks in a closed loop.
+Runs Qwen3VL agent on MiniWoB++ tasks.
 """
 
 import argparse
@@ -15,19 +14,16 @@ from typing import Dict
 import yaml
 from dotenv import load_dotenv
 
-# Load environment variables from .env file
-load_dotenv()
+load_dotenv() # load api key
 
-# Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from agents.qwen3vl_agent import Qwen3VLAgent
-from envs.native_miniwob_wrapper import NativeMiniWoBWrapper
+from envs.miniwob_wrapper import MiniWoBWrapper
 from envs.miniwob_executor import parse_pyautogui_to_env
 from eval.metrics import EpisodeMeter, compute_metrics
 
 
-# Set up logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
@@ -36,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 
 def load_config(config_path: str) -> Dict:
-    """Load configuration from YAML file."""
+    """Load config from YAML."""
     with open(config_path, 'r') as f:
         config = yaml.safe_load(f)
     return config
@@ -56,14 +52,14 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
     """
     logger.info(f"Starting episode {episode_num} for task: {task_id}")
 
-    # Initialize native MiniWoB++ environment (coordinate-based actions)
-    env = NativeMiniWoBWrapper(
+    # init env
+    env = MiniWoBWrapper(
         task_id=task_id,
         seed=cfg.get("seed", 0) + episode_num,
         headless=cfg.get("headless", False)
     )
 
-    # Initialize agent (using OpenRouter API)
+    # init agent
     agent = Qwen3VLAgent(
         model=cfg.get("model", "qwen/qwen3-vl-8b-instruct"),
         coordinate_type=cfg.get("coordinate_type", "relative"),
@@ -71,14 +67,16 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
         max_tokens=cfg.get("max_tokens", 4096),
         top_p=cfg.get("top_p", 0.9),
         temperature=cfg.get("temperature", 0.0),
-        api_backend="openai",  # Use OpenAI-compatible API (OpenRouter)
+        api_backend="openai",  # openrouter
+        enable_structured_thoughts=cfg.get("enable_structured_thoughts", False),
+        min_steps_before_terminate=cfg.get("min_steps_before_terminate", 3),
     )
     agent.reset(logger)
 
-    # Initialize metrics
+    # init metrics
     meter = EpisodeMeter(task_id, log_dir=cfg.get("log_dir", "logs"))
 
-    # Reset environment
+    # reset env
     obs = env.reset()
     done = False
     step = 0
@@ -86,20 +84,19 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
 
     logger.info(f"Task instruction: {obs['instruction']}")
 
-    # Main loop
+    # main loop
     while not done and step < max_steps:
         logger.info(f"\n--- Step {step + 1}/{max_steps} ---")
 
-        # Get agent's prediction
+        # get prediction
         screenshot = obs["screenshot"]
         instruction = obs["instruction"]
-        # Get actual screenshot dimensions for coordinate conversion
-        # Native MiniWoB++ uses 160x210 by default
+        # get screen dimensions (default 160x210)
         actual_width = obs.get("screen_width", 160)
         actual_height = obs.get("screen_height", 210)
 
         try:
-            # Pass screenshot with actual dimensions for proper coordinate conversion
+            # pass screenshot with dimensions
             obs_dict = {
                 "screenshot": screenshot,
                 "screen_width": actual_width,
@@ -112,7 +109,7 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
             logger.error(f"Error getting agent prediction: {e}")
             break
 
-        # Parse pyautogui actions to environment actions using ACTUAL screenshot dimensions
+        # parse actions
         env_actions = parse_pyautogui_to_env(
             pyauto,
             actual_width,
@@ -123,36 +120,32 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
             logger.warning("No valid actions generated, ending episode")
             break
 
-        # Execute actions
+        # execute actions
         for action in env_actions:
             logger.info(f"Executing action: {action}")
 
-            # Step environment
             obs = env.step(action)
-
-            # Log reward after each action
             logger.info(f"After action reward: {obs.get('reward', 0.0)}, done: {obs.get('done', False)}")
 
-            # Log step
             meter.log_step(step, action, obs)
             step += 1
 
-            # Check if done
+            # check done
             if action.get("type") == "terminate" or obs["done"]:
                 done = True
                 logger.info(f"Episode ended. Done: {obs['done']}, Reward: {obs.get('reward', 0.0)}")
                 break
 
-            # Check max steps
+            # check max steps
             if step >= max_steps:
                 logger.info(f"Reached max steps ({max_steps})")
                 done = True
                 break
 
-    # Close environment
+    # close env
     env.close()
 
-    # Finish metrics collection
+    # finish metrics
     result = meter.finish()
 
     logger.info(f"\nEpisode completed:")
@@ -188,16 +181,16 @@ def main():
     )
     args = parser.parse_args()
 
-    # Load configuration
+    # load config
     cfg = load_config(args.config)
 
-    # Determine tasks to run
+    # get tasks
     if args.task:
         tasks = [args.task]
     else:
         tasks = cfg.get("tasks", ["click-button-v1"])
 
-    # Run episodes
+    # run episodes
     all_results = []
     for task_id in tasks:
         logger.info(f"\n{'='*60}")
@@ -215,7 +208,7 @@ def main():
                 import traceback
                 traceback.print_exc()
 
-        # Compute task-level metrics
+        # compute task metrics
         if task_results:
             metrics = compute_metrics(task_results)
             logger.info(f"\nTask {task_id} metrics:")
@@ -224,7 +217,7 @@ def main():
             logger.info(f"  Avg steps: {metrics['avg_steps']:.1f}")
             logger.info(f"  Avg reward: {metrics['avg_reward']:.3f}")
 
-    # Compute overall metrics
+    # compute overall metrics
     if all_results:
         overall_metrics = compute_metrics(all_results)
         logger.info(f"\n{'='*60}")
@@ -235,7 +228,7 @@ def main():
         logger.info(f"  Avg reward: {overall_metrics['avg_reward']:.3f}")
         logger.info(f"{'='*60}\n")
 
-        # Save summary
+        # save summary
         summary_path = os.path.join(
             cfg.get("log_dir", "logs"),
             f"summary_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"

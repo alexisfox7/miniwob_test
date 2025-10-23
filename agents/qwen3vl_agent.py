@@ -20,7 +20,7 @@ from google.api_core.exceptions import (
     InternalServerError,
     BadRequest,
 )
-from agents.utils.qwen_vl_utils import smart_resize
+from agents.qwen_vl_utils import smart_resize
 
 
 logger = None
@@ -34,20 +34,24 @@ def encode_image(image_content):
 
 def process_image(image_bytes):
     """
-    Process an image for Qwen VL models (thinking variant).
-    Uses a tighter resize cap consistent with the thinking DUN agent.
+    Process an image for Qwen VL models.
+    Pads to multiple of 32 to avoid aspect ratio distortion.
     """
     image = Image.open(BytesIO(image_bytes))
     width, height = image.size
 
-    resized_height, resized_width = smart_resize(
-        height=height,
-        width=width,
-        factor=32,
-        max_pixels=16 * 16 * 4 * 12800,
-    )
+    # pad to nearest multiple of 32 instead of stretching
+    factor = 32
+    padded_width = ((width + factor - 1) // factor) * factor
+    padded_height = ((height + factor - 1) // factor) * factor
 
-    image = image.resize((resized_width, resized_height))
+    # only pad if needed
+    if padded_width != width or padded_height != height:
+        # create new image with padding
+        padded_image = Image.new('RGB', (padded_width, padded_height), color=(0, 0, 0))
+        # paste original in top-left
+        padded_image.paste(image, (0, 0))
+        image = padded_image
 
     buffer = BytesIO()
     image.save(buffer, format="PNG")
@@ -71,8 +75,10 @@ class Qwen3VLAgent:
         add_thought_prefix: bool = False,
         coordinate_type: str = "relative",
         api_backend: str = "dashscope",  # "openai" or "dashscope"
-        enable_thinking: bool = False,  # Enable thinking mode for DashScope
-        thinking_budget: int = 32768,  # Token budget for reasoning
+        enable_thinking: bool = False,  # enable thinking mode for dashscope
+        thinking_budget: int = 32768,  # token budget for reasoning
+        enable_structured_thoughts: bool = False,  # enable observation -> thought -> action format
+        min_steps_before_terminate: int = 3,  # min steps before allowing termination
     ):
         self.platform = platform
         self.model = model
@@ -87,6 +93,8 @@ class Qwen3VLAgent:
         self.api_backend = api_backend
         self.enable_thinking = enable_thinking
         self.thinking_budget = thinking_budget
+        self.enable_structured_thoughts = enable_structured_thoughts
+        self.min_steps_before_terminate = min_steps_before_terminate
 
         assert action_space in ["pyautogui"], "Invalid action space"
         assert observation_type in ["screenshot"], "Invalid observation type"
@@ -124,8 +132,9 @@ class Qwen3VLAgent:
         current_step = len(self.actions)
         history_start_idx = max(0, current_step - self.history_n)
 
+        # get previous actions text
         previous_actions = []
-        for i in range(history_start_idx):
+        for i in range(history_start_idx, current_step):
             if i < len(self.actions):
                 previous_actions.append(f"Step {i+1}: {self.actions[i]}")
         previous_actions_str = (
@@ -196,7 +205,72 @@ class Qwen3VLAgent:
             }
         }
 
-        system_prompt = """# Tools
+        # build system prompt based on structured thoughts setting
+        if self.enable_structured_thoughts:
+            system_prompt = """# Tools
+
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+""" + json.dumps(tools_def) + """
+</tools>
+
+For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+
+# CRITICAL RULES - READ CAREFULLY
+
+1. **NEVER terminate on the first action.** You MUST take at least 2-3 actions before terminating.
+2. After clicking, ALWAYS wait (use wait action) and take another screenshot to verify success.
+3. **DO NOT** terminate unless you can CLEARLY SEE in the screenshot that the task is 100% complete.
+4. After each action, carefully examine the NEW screenshot to verify the action succeeded.
+5. **CRITICAL**: If your click fails (no change in screenshot), DO NOT repeat the exact same coordinates. Try DIFFERENT coordinates.
+6. Before terminating, explicitly state in Observation: "I can see that [specific evidence of completion]"
+7. Before terminating, explicitly state in Thought: "The task is complete because [specific reason]"
+8. Only use terminate when you have VERIFIED completion in the current screenshot.
+
+# Response Format
+
+For each step, provide your response in this EXACT format:
+
+## Observation:
+Describe the current state based on the screenshot in detail:
+- What elements do you see (buttons, links, text, forms)?
+- What is the current state of the interface?
+- Any visual indicators of previous actions (highlights, changes)?
+- Any content relevant to achieving the task goal.
+
+## Thought:
+- Reflection on previous action (if exists):
+  * Was my previous action correct? What evidence in the screenshot shows this?
+  * If it succeeded, what state change occurred that I can see?
+  * If it failed, what went wrong and what do I see that indicates failure?
+  * If my click missed the target, should I try DIFFERENT coordinates? (Don't repeat the exact same click!)
+- Step-by-step progress assessment:
+  * Which parts of the task have been completed so far?
+  * What remains to be done to complete the task EXACTLY as instructed?
+- Next action analysis:
+  * What is the most logical next action?
+  * If retrying a click, what DIFFERENT coordinates should I use this time?
+  * Why is this action the right choice?
+
+## Action:
+[One clear sentence describing what to do]
+
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+
+Rules:
+- ALWAYS include all three sections: Observation, Thought, and Action.
+- Be thorough in Observation - describe what you actually see.
+- In Thought, always reflect on the previous action's outcome before planning the next one.
+- Only use terminate when you can SEE in the Observation that the task is complete."""
+        else:
+            system_prompt = """# Tools
 
 You may call one or more functions to assist with the user query.
 
@@ -586,30 +660,53 @@ Previous actions:
 
         return low_level_instruction, pyautogui_code
 
-    def _validate_termination(self, response: str, step_num: int, min_steps: int = 2) -> bool:
+    def _validate_termination(self, response: str, step_num: int) -> bool:
         """
         Validate if termination is appropriate.
-        Simplified validation that works with the original response format.
+        Works with both simple and structured thought formats.
 
         Args:
             response: Full model response
             step_num: Current step number
-            min_steps: Minimum steps before allowing termination
 
         Returns:
             True if termination is allowed, False if blocked
         """
-        # Block termination before minimum steps
+        # block before min steps
+        min_steps = self.min_steps_before_terminate
         if step_num < min_steps:
             logger.warning(f"Blocking termination at step {step_num} (min {min_steps})")
             return False
 
-        # Check for verification/completion keywords in response
+        # if structured thoughts enabled, stricter validation
+        if self.enable_structured_thoughts:
+            has_observation = "## Observation:" in response or "## observation:" in response
+            has_thought = "## Thought:" in response or "## thought:" in response
+
+            if not (has_observation and has_thought):
+                logger.warning("Missing Observation or Thought section in structured mode, blocking termination")
+                return False
+
+            # require explicit completion confirmation in structured mode
+            completion_keywords = [
+                "task is complete", "task complete", "successfully completed",
+                "task is finished", "task finished", "completed successfully",
+                "objective achieved", "task done", "all requirements met"
+            ]
+
+            response_lower = response.lower()
+            has_completion = any(keyword in response_lower for keyword in completion_keywords)
+
+            if not has_completion:
+                logger.warning("No explicit task completion confirmation in structured mode, blocking termination")
+                return False
+
+        # check for verification keywords (looser for simple mode)
         verification_keywords = [
             "verified", "confirmed", "can see", "shows that",
             "task is complete", "successfully completed", "finished",
             "task done", "completed successfully", "objective achieved",
-            "successfully clicked", "visible", "appears"
+            "successfully clicked", "visible", "appears", "complete"
         ]
 
         response_lower = response.lower()

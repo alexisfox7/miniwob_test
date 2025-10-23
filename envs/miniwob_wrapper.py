@@ -12,7 +12,7 @@ from miniwob.environment import MiniWoBEnvironment
 from miniwob.action import ActionTypes
 
 
-class NativeMiniWoBWrapper:
+class MiniWoBWrapper:
     """Wrapper for native MiniWoB++ that provides screenshot and instruction interface."""
 
     def __init__(self, task_id: str, seed: int = 0, headless: bool = False):
@@ -28,13 +28,12 @@ class NativeMiniWoBWrapper:
         self.seed = seed
         self.headless = headless
 
-        # Determine base URL for MiniWoB++ HTML files
+        # base url
         import os
         project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         base_url = f"file://{project_root}/miniwob-plusplus/miniwob/html/miniwob/"
 
-        # Create environment
-        # render_mode=None for headless, "human" to show browser
+        # create env
         render_mode = None if headless else "human"
         self.env = MiniWoBEnvironment(
             subdomain=task_id,
@@ -60,23 +59,23 @@ class NativeMiniWoBWrapper:
                 - screen_height: int, screenshot height
                 - info: dict, additional info
         """
-        # Reset the environment - returns (obs, info) tuple
+        # reset env
         obs, info = self.env.reset(seed=self.seed)
         self.current_obs = obs
         self.done = False
         self.last_reward = 0.0
 
-        # Get instruction from observation
+        # get instruction
         instruction = obs.get('utterance', '')
 
-        # Get screenshot
+        # get screenshot
         screenshot_bytes = self._get_screenshot()
 
-        # Get dimensions
+        # get dimensions
         img = Image.open(io.BytesIO(screenshot_bytes))
         width, height = img.size
 
-        # Filter out non-JSON-serializable fields from info
+        # filter info
         filtered_info = {}
         for key, value in info.items():
             if key not in ['dom_elements']:  # Skip DOM elements
@@ -106,7 +105,7 @@ class NativeMiniWoBWrapper:
         Returns:
             Dictionary containing observation, reward, done, info
         """
-        # Handle special actions
+        # handle special actions
         if action.get("type") == "wait":
             import time
             time.sleep(action.get("time", 0.5))
@@ -124,13 +123,11 @@ class NativeMiniWoBWrapper:
             }
 
         if action.get("type") == "terminate":
-            # When agent wants to terminate, send a NONE action to let environment
-            # check if task is complete and update reward accordingly
-            # Add a small delay to let the page process the last action
+            # send NONE action to check if task complete
             import time
             import numpy as np
-            time.sleep(0.5)  # Wait 500ms for page to process
-            miniwob_action = {"action_type": 0}  # NONE action
+            time.sleep(0.5)
+            miniwob_action = {"action_type": 0}
             obs, reward, terminated, truncated, info = self.env.step(miniwob_action)
 
             self.current_obs = obs
@@ -141,7 +138,7 @@ class NativeMiniWoBWrapper:
             img = Image.open(io.BytesIO(screenshot_bytes))
             width, height = img.size
 
-            # Filter out non-JSON-serializable fields from info
+            # filter info
             filtered_info = {}
             for key, value in info.items():
                 if key not in ['dom_elements']:
@@ -156,27 +153,27 @@ class NativeMiniWoBWrapper:
                 "screenshot": screenshot_bytes,
                 "screen_width": width,
                 "screen_height": height,
-                "reward": reward,  # Use the reward from env step
+                "reward": reward,
                 "done": True,
                 "info": filtered_info,
             }
 
-        # Convert action to MiniWoB format
+        # convert action
         miniwob_action = self._convert_action(action)
 
-        # Execute action - returns (obs, reward, terminated, truncated, info)
+        # execute action
         obs, reward, terminated, truncated, info = self.env.step(miniwob_action)
 
         self.current_obs = obs
         self.last_reward = reward
         self.done = terminated or truncated
 
-        # Get new screenshot
+        # get screenshot
         screenshot_bytes = self._get_screenshot()
         img = Image.open(io.BytesIO(screenshot_bytes))
         width, height = img.size
 
-        # Filter out non-JSON-serializable fields from info
+        # filter info
         filtered_info = {}
         for key, value in info.items():
             if key not in ['dom_elements']:  # Skip DOM elements
@@ -213,12 +210,7 @@ class NativeMiniWoBWrapper:
 
         if action_type == "click":
             x, y = action.get("x", 0), action.get("y", 0)
-            # Native MiniWoB uses pixel coordinates directly!
             print(f"Click at coords: ({x}, {y})")
-
-            # Draw visual indicator at exact click position
-            # DISABLED: Green circles confuse the vision model
-            # self._draw_click_indicator(x, y)
 
             return {
                 "action_type": 2,  # CLICK_COORDS
@@ -240,22 +232,22 @@ class NativeMiniWoBWrapper:
                     "key": keys[0],
                 }
 
-        # Default: no-op
-        return {"action_type": 0}  # NONE
+        # default: no-op
+        return {"action_type": 0}
 
     def _get_screenshot(self) -> bytes:
         """Get screenshot as PNG bytes."""
         if self.current_obs is None:
-            # Return blank image
+            # blank image
             img = Image.new('RGB', (160, 210), color=(255, 255, 255))
             buffer = io.BytesIO()
             img.save(buffer, format="PNG")
             return buffer.getvalue()
 
-        # Get screenshot from observation
+        # get screenshot
         screenshot_array = self.current_obs.get('screenshot')
         if screenshot_array is None:
-            # Return blank image
+            # blank image
             img = Image.new('RGB', (160, 210), color=(255, 255, 255))
             buffer = io.BytesIO()
             img.save(buffer, format="PNG")
@@ -272,49 +264,6 @@ class NativeMiniWoBWrapper:
         img.save(buffer, format="PNG")
         return buffer.getvalue()
 
-    def _draw_click_indicator(self, x: int, y: int):
-        """Draw a visual indicator at the exact click coordinates.
-
-        This helps debug coordinate accuracy by showing where we're actually clicking.
-        """
-        try:
-            if hasattr(self.env, 'instance') and hasattr(self.env.instance, 'driver'):
-                driver = self.env.instance.driver
-
-                # Inject JavaScript to draw a circle at the exact coordinates
-                # Use bright green so it's different from the purple Selenium indicator
-                script = f"""
-                (function() {{
-                    var circle = document.createElement('div');
-                    circle.style.position = 'absolute';
-                    circle.style.left = '{x - 5}px';  // Center the 10px circle
-                    circle.style.top = '{y - 5}px';
-                    circle.style.width = '10px';
-                    circle.style.height = '10px';
-                    circle.style.borderRadius = '50%';
-                    circle.style.backgroundColor = 'lime';
-                    circle.style.border = '2px solid darkgreen';
-                    circle.style.zIndex = '10000';
-                    circle.style.pointerEvents = 'none';  // Don't interfere with clicks
-                    circle.style.opacity = '0.8';
-
-                    document.body.appendChild(circle);
-
-                    // Fade out and remove after 1 second
-                    setTimeout(function() {{
-                        circle.style.transition = 'opacity 0.5s';
-                        circle.style.opacity = '0';
-                        setTimeout(function() {{
-                            circle.remove();
-                        }}, 500);
-                    }}, 1000);
-                }})();
-                """
-
-                driver.execute_script(script)
-        except Exception as e:
-            # Don't fail if indicator drawing fails
-            pass
 
     def close(self):
         """Close the environment."""
