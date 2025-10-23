@@ -47,3 +47,14 @@ screenshots/
 *.png
 *.jpg
 *.jpeg
+
+# Markdown files except README
+*.md
+!README.md
+
+# Old/backup files
+*old*
+*OLD*
+*.old
+*.bak
+*.backup

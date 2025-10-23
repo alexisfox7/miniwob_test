@@ -3,6 +3,7 @@ import json
 import logging
 import time
 import os
+from datetime import datetime
 from io import BytesIO
 from typing import Dict, List, Tuple
 
@@ -19,7 +20,7 @@ from google.api_core.exceptions import (
     InternalServerError,
     BadRequest,
 )
-from mm_agents.utils.qwen_vl_utils import smart_resize
+from agents.utils.qwen_vl_utils import smart_resize
 
 
 logger = None
@@ -310,17 +311,33 @@ Previous actions:
                 }
             )
 
-        # Debug: save messages before sending to model
+        # Debug: save messages and context before sending to model
         try:
-            draft_dir = "./draft/message_cache"
-            os.makedirs(draft_dir, exist_ok=True)
+            debug_dir = "./debug_logs"
+            os.makedirs(debug_dir, exist_ok=True)
+
+            # Save the full prompt with context
+            debug_data = {
+                "step": current_step,
+                "instruction": instruction,
+                "previous_actions": previous_actions_str,
+                "messages": messages,
+                "screen_dimensions": {
+                    "original": f"{width}x{height}",
+                    "processed": f"{processed_width}x{processed_height}"
+                },
+                "timestamp": datetime.now().isoformat()
+            }
+
             message_file_path = os.path.join(
-                draft_dir, f"messages_step_{current_step}.json"
+                debug_dir, f"step_{current_step:03d}_prompt.json"
             )
             with open(message_file_path, "w") as f:
-                json.dump(messages, f)
-        except Exception as _e:  # do not fail prediction due to debug IO
-            pass
+                json.dump(debug_data, f, indent=2)
+
+            logger.debug(f"Saved prompt to {message_file_path}")
+        except Exception as e:
+            logger.warning(f"Failed to save debug prompt: {e}")
 
         response = self.call_llm(
             {
@@ -344,6 +361,38 @@ Previous actions:
             processed_width,
             processed_height,
         )
+
+        # Validate termination to prevent premature exits
+        termination_requested = "DONE" in pyautogui_code
+        termination_blocked = False
+        if termination_requested:
+            if not self._validate_termination(response, current_step):
+                logger.warning(f"Termination validation failed at step {current_step}, forcing wait")
+                pyautogui_code = [code for code in pyautogui_code if code != "DONE"]
+                if not pyautogui_code:
+                    pyautogui_code = ["WAIT"]
+                termination_blocked = True
+
+        # Debug: save model response and parsed actions
+        try:
+            response_file_path = os.path.join(
+                debug_dir, f"step_{current_step:03d}_response.json"
+            )
+            response_data = {
+                "step": current_step,
+                "raw_response": response,
+                "parsed_instruction": low_level_instruction,
+                "parsed_actions": pyautogui_code,
+                "termination_requested": termination_requested,
+                "termination_blocked": termination_blocked,
+                "timestamp": datetime.now().isoformat()
+            }
+            with open(response_file_path, "w") as f:
+                json.dump(response_data, f, indent=2)
+
+            logger.debug(f"Saved response to {response_file_path}")
+        except Exception as e:
+            logger.warning(f"Failed to save debug response: {e}")
 
         logger.info(f"Low level instruction: {low_level_instruction}")
         logger.info(f"Pyautogui code: {pyautogui_code}")
@@ -537,6 +586,41 @@ Previous actions:
 
         return low_level_instruction, pyautogui_code
 
+    def _validate_termination(self, response: str, step_num: int, min_steps: int = 2) -> bool:
+        """
+        Validate if termination is appropriate.
+        Simplified validation that works with the original response format.
+
+        Args:
+            response: Full model response
+            step_num: Current step number
+            min_steps: Minimum steps before allowing termination
+
+        Returns:
+            True if termination is allowed, False if blocked
+        """
+        # Block termination before minimum steps
+        if step_num < min_steps:
+            logger.warning(f"Blocking termination at step {step_num} (min {min_steps})")
+            return False
+
+        # Check for verification/completion keywords in response
+        verification_keywords = [
+            "verified", "confirmed", "can see", "shows that",
+            "task is complete", "successfully completed", "finished",
+            "task done", "completed successfully", "objective achieved",
+            "successfully clicked", "visible", "appears"
+        ]
+
+        response_lower = response.lower()
+        has_verification = any(keyword in response_lower for keyword in verification_keywords)
+
+        if not has_verification:
+            logger.warning("No verification evidence in response, blocking termination")
+            return False
+
+        return True
+
     @staticmethod
     def _to_dashscope_messages(messages):
         """
@@ -639,8 +723,8 @@ Previous actions:
                     model=model,
                     messages=messages,
                     max_tokens=self.max_tokens,
-                    # temperature=self.temperature,
-                    # top_p=self.top_p,
+                    temperature=self.temperature,
+                    top_p=self.top_p,
                 )
                 return response.choices[0].message.content
             except Exception as e:

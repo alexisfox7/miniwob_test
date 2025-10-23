@@ -57,3 +57,49 @@
 python -c "from agents.qwen3vl_agent import Qwen3VLAgent; print('✓ Import successful')"
 ```
 Result: ✓ Agent import successful
+
+---
+
+## UPDATE: Termination Validation Added
+
+### Changes Made (agents/qwen3vl_agent.py)
+
+1. **Added termination validation check** (lines 348-354)
+   ```python
+   if "DONE" in pyautogui_code:
+       if not self._validate_termination(response, current_step):
+           logger.warning(f"Termination validation failed at step {current_step}, forcing wait")
+           pyautogui_code = [code for code in pyautogui_code if code != "DONE"]
+           if not pyautogui_code:
+               pyautogui_code = ["WAIT"]
+   ```
+
+2. **Added _validate_termination method** (lines 548-581)
+   - Blocks termination before minimum steps (default: 2)
+   - Requires verification keywords in response:
+     - "verified", "confirmed", "can see", "shows that"
+     - "task is complete", "successfully completed", "finished"
+     - "task done", "completed successfully", "objective achieved"
+     - "successfully clicked", "visible", "appears"
+   - Works with original's simple "Action:" format (no structured sections required)
+
+### How It Works
+
+1. **After action parsing**, checks if model wants to terminate (DONE action)
+2. **Validates termination** by checking:
+   - Has agent taken at least 2 steps?
+   - Does the response contain evidence of verification/completion?
+3. **If validation fails**: Removes DONE, forces WAIT action instead
+4. **If validation passes**: Allows termination to proceed
+
+### Differences from Backup Version
+
+- **Backup**: Required "## Thought:" and "## Observation:" sections
+- **Current**: Works with simple action format, just checks keywords anywhere in response
+- **Result**: Simpler validation that fits the original prompt style
+
+### Verification
+```bash
+python -c "from agents.qwen3vl_agent import Qwen3VLAgent; agent = Qwen3VLAgent(); print('✓ Success')"
+```
+Result: ✓ Agent initialized successfully with termination validation
