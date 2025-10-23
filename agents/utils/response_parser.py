@@ -18,8 +18,79 @@ class ResponseParser:
             coordinate_converter: Function that converts model coords to screen coords
         """
         self.coordinate_converter = coordinate_converter
+        self.min_steps_before_terminate = 2  # Minimum steps before allowing termination
 
-    def parse(self, response: str) -> Tuple[str, List[str]]:
+    def extract_section(self, response: str, section_header: str) -> str:
+        """
+        Extract a section from the structured response.
+
+        Args:
+            response: Full model response
+            section_header: Section to extract (e.g., "## Observation:", "## Thought:")
+
+        Returns:
+            Extracted section text, or empty string if not found
+        """
+        lines = response.split("\n")
+        section_lines = []
+        in_section = False
+
+        for line in lines:
+            # Check if we're starting a new section
+            if line.strip().startswith("##"):
+                if line.strip().startswith(section_header):
+                    in_section = True
+                    continue
+                elif in_section:
+                    # Hit a different section, stop
+                    break
+
+            if in_section:
+                section_lines.append(line)
+
+        return "\n".join(section_lines).strip()
+
+    def validate_termination(self, response: str, step_num: int) -> bool:
+        """
+        Validate if termination is appropriate based on thought quality.
+
+        Args:
+            response: Full model response
+            step_num: Current step number
+
+        Returns:
+            True if termination is allowed, False if blocked
+        """
+        # Block termination before minimum steps
+        if step_num < self.min_steps_before_terminate:
+            logger.warning(f"Blocking termination at step {step_num} (min {self.min_steps_before_terminate})")
+            return False
+
+        # Extract thought section
+        thought = self.extract_section(response, "## Thought:")
+        observation = self.extract_section(response, "## Observation:")
+
+        if not thought or not observation:
+            logger.warning("Missing Thought or Observation section, blocking termination")
+            return False
+
+        # Check for verification keywords in thought or observation
+        verification_keywords = [
+            "verified", "confirmed", "can see", "shows that",
+            "task is complete", "successfully completed", "finished",
+            "all requirements", "everything is done", "objective achieved"
+        ]
+
+        combined_text = (thought + " " + observation).lower()
+        has_verification = any(keyword in combined_text for keyword in verification_keywords)
+
+        if not has_verification:
+            logger.warning("No verification evidence in Thought/Observation, blocking termination")
+            return False
+
+        return True
+
+    def parse(self, response: str) -> Tuple[str, List[str], List[str]]:
         """
         Parse LLM response and extract actions.
 
@@ -27,13 +98,14 @@ class ResponseParser:
             response: Model output text
 
         Returns:
-            Tuple of (low_level_instruction, pyautogui_code_list)
+            Tuple of (low_level_instruction, pyautogui_code_list, original_coords_list)
         """
         low_level_instruction = ""
         pyautogui_code: List[str] = []
+        original_coords: List[str] = []  # Track original model coordinates
 
         if response is None or not response.strip():
-            return low_level_instruction, pyautogui_code
+            return low_level_instruction, pyautogui_code, original_coords
 
         def process_tool_call(json_str: str) -> None:
             """Process a single tool call JSON."""
@@ -48,6 +120,7 @@ class ResponseParser:
                             x, y = args["coordinate"]
                             adj_x, adj_y = self.coordinate_converter(x, y)
                             pyautogui_code.append(f"pyautogui.click({adj_x}, {adj_y})")
+                            original_coords.append(f"coord[{x}, {y}]")
                         else:
                             pyautogui_code.append("pyautogui.click()")
 
@@ -194,4 +267,4 @@ class ResponseParser:
             action_type = pyautogui_code[0].split(".", 1)[1].split("(", 1)[0]
             low_level_instruction = f"Performing {action_type} action"
 
-        return low_level_instruction, pyautogui_code
+        return low_level_instruction, pyautogui_code, original_coords

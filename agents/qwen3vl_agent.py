@@ -6,13 +6,20 @@ import os
 from io import BytesIO
 from typing import Dict, List, Tuple
 
-# Removed DashScope - now using OpenRouter API only
+from http import HTTPStatus
+import dashscope
+from dashscope import MultiModalConversation
 import backoff
 import openai
 from PIL import Image
 from requests.exceptions import SSLError
-
-from .utils import process_image, CoordinateConverter, ResponseParser
+from google.api_core.exceptions import (
+    InvalidArgument,
+    ResourceExhausted,
+    InternalServerError,
+    BadRequest,
+)
+from mm_agents.utils.qwen_vl_utils import smart_resize
 
 
 logger = None
@@ -20,20 +27,51 @@ logger = None
 MAX_RETRY_TIMES = 5
 
 
+def encode_image(image_content):
+    return base64.b64encode(image_content).decode("utf-8")
+
+
+def process_image(image_bytes):
+    """
+    Process an image for Qwen VL models (thinking variant).
+    Uses a tighter resize cap consistent with the thinking DUN agent.
+    """
+    image = Image.open(BytesIO(image_bytes))
+    width, height = image.size
+
+    resized_height, resized_width = smart_resize(
+        height=height,
+        width=width,
+        factor=32,
+        max_pixels=16 * 16 * 4 * 12800,
+    )
+
+    image = image.resize((resized_width, resized_height))
+
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    processed_bytes = buffer.getvalue()
+
+    return base64.b64encode(processed_bytes).decode("utf-8")
+
+
 class Qwen3VLAgent:
 
     def __init__(
         self,
         platform: str = "ubuntu",
-        model: str = "qwen/qwen3-vl-8b-instruct",  # OpenRouter model format
-        max_tokens: int = 4096,
+        model: str = "qwen3-vl",
+        max_tokens: int = 32768,
         top_p: float = 0.9,
         temperature: float = 0.0,
         action_space: str = "pyautogui",
         observation_type: str = "screenshot",
         history_n: int = 4,
         add_thought_prefix: bool = False,
-        coordinate_type: str = "relative",  # "relative" (0-999) or "absolute" (pixels)
+        coordinate_type: str = "relative",
+        api_backend: str = "dashscope",  # "openai" or "dashscope"
+        enable_thinking: bool = False,  # Enable thinking mode for DashScope
+        thinking_budget: int = 32768,  # Token budget for reasoning
     ):
         self.platform = platform
         self.model = model
@@ -45,21 +83,19 @@ class Qwen3VLAgent:
         self.history_n = history_n
         self.add_thought_prefix = add_thought_prefix
         self.coordinate_type = coordinate_type
+        self.api_backend = api_backend
+        self.enable_thinking = enable_thinking
+        self.thinking_budget = thinking_budget
 
         assert action_space in ["pyautogui"], "Invalid action space"
         assert observation_type in ["screenshot"], "Invalid observation type"
+        assert api_backend in ["openai", "dashscope"], "Invalid API backend, must be 'openai' or 'dashscope'"
 
         self.thoughts = []
         self.actions = []
         self.observations = []
         self.responses = []
         self.screenshots = []
-
-        # Initialize utilities
-        self.coord_converter = CoordinateConverter(coordinate_type=coordinate_type)
-        self.response_parser = ResponseParser(
-            coordinate_converter=self.coord_converter.convert
-        )
 
     def predict(self, instruction: str, obs: Dict) -> List:
         """
@@ -68,30 +104,18 @@ class Qwen3VLAgent:
         """
         screenshot_bytes = obs["screenshot"]
 
-        # Get actual screen dimensions for coordinate conversion
-        # These should come from the environment
-        screen_width = obs.get("screen_width")
-        screen_height = obs.get("screen_height")
+        image = Image.open(BytesIO(screenshot_bytes))
+        width, height = image.size
+        print(f"Original screen resolution: {width}x{height}")
 
-        # If not provided, extract from screenshot image
-        if screen_width is None or screen_height is None:
-            image = Image.open(BytesIO(screenshot_bytes))
-            screen_width, screen_height = image.size
-
-        print(f"Screen resolution: {screen_width}x{screen_height}")
-
-        # Process/resize image for the model
         processed_image = process_image(screenshot_bytes)
-        processed_img = Image.open(BytesIO(base64.b64decode(processed_image)))
+        processed_img = Image.open(
+            BytesIO(base64.b64decode(processed_image))
+        )
         processed_width, processed_height = processed_img.size
-        print(f"Processed image resolution: {processed_width}x{processed_height}")
-
-        # Update coordinate converter with current dimensions
-        self.coord_converter.update_dimensions(
-            screen_width=screen_width,
-            screen_height=screen_height,
-            processed_width=processed_width,
-            processed_height=processed_height,
+        print(
+            "Processed image resolution: "
+            f"{processed_width}x{processed_height}"
         )
 
         self.screenshots.append(processed_image)
@@ -112,16 +136,13 @@ class Qwen3VLAgent:
             "* This is an interface to a desktop GUI. You do not have access to a terminal or applications menu. You must click on desktop icons to start applications.",
             "* Some applications may take time to start or process actions, so you may need to wait and take successive screenshots to see the results of your actions. E.g. if you click on Firefox and a window doesn't open, try wait and taking another screenshot.",
             (
-                f"* The screen's resolution is {processed_width}x{processed_height}. Output coordinates in pixels."
+                f"* The screen's resolution is {processed_width}x{processed_height}."
                 if self.coordinate_type == "absolute"
-                else "* Output coordinates in the range 0-999 for both x and y."
+                else "* The screen's resolution is 1000x1000."
             ),
             "* Whenever you intend to move the cursor to click on an element like an icon, you should consult a screenshot to determine the coordinates of the element before moving the cursor.",
             "* If you tried clicking on a program or link but it failed to load even after waiting, try adjusting your cursor position so that the tip of the cursor visually falls on the element that you want to click.",
             "* Make sure to click any buttons, links, icons, etc with the cursor tip in the center of the element. Don't click boxes on their edges unless asked.",
-            "* IMPORTANT: After clicking, look at the new screenshot to verify if the task is actually complete. If the page hasn't changed or the task isn't done, try clicking again with adjusted coordinates.",
-            "* IMPORTANT: Only use terminate action when you can SEE in the screenshot that the task is successfully completed. Do not assume success without visual confirmation.",
-            "* If your click doesn't seem to work (page looks the same), try clicking the same element again with slightly adjusted coordinates, or try a different approach.",
         ]
         description_prompt = "\n".join(description_prompt_lines)
 
@@ -138,7 +159,8 @@ class Qwen3VLAgent:
 * `scroll`: Performs a scroll of the mouse scroll wheel.
 * `hscroll`: Performs a horizontal scroll (mapped to regular scroll).
 * `wait`: Wait specified seconds for the change to happen.
-* `terminate`: End the task and indicate completion status (success or failure).
+* `terminate`: Terminate the current task and report its completion status.
+* `answer`: Answer a question.
         """
 
         tools_def = {
@@ -151,8 +173,8 @@ class Qwen3VLAgent:
                     "properties": {
                         "action": {
                             "description": action_description_prompt,
-                            "enum": ["key", "type", "mouse_move", "left_click", "left_click_drag",
-                                     "right_click", "middle_click", "double_click", "scroll", "wait", "terminate"],
+                            "enum": ["key", "type", "mouse_move", "left_click", "left_click_drag", 
+                                     "right_click", "middle_click", "double_click", "scroll", "wait", "terminate"], 
                             "type": "string"
                         },
                         "keys": {"description": "Required only by `action=key`.", "type": "array"}, 
@@ -196,7 +218,8 @@ Response format for every step:
 Rules:
 - Output exactly in the order: Action, <tool_call>.
 - Be brief: one sentence for Action.
-- Do not output anything else outside those parts."""
+- Do not output anything else outside those parts.
+- If finishing, use action=terminate in the tool call."""
 
         instruction_prompt = f"""
 Please generate the next move according to the UI screenshot, instruction and previous actions.
@@ -314,8 +337,13 @@ Previous actions:
 
         self.responses.append(response)
 
-        # Parse response using utility
-        low_level_instruction, pyautogui_code = self.response_parser.parse(response)
+        low_level_instruction, pyautogui_code = self.parse_response(
+            response,
+            width,
+            height,
+            processed_width,
+            processed_height,
+        )
 
         logger.info(f"Low level instruction: {low_level_instruction}")
         logger.info(f"Pyautogui code: {pyautogui_code}")
@@ -324,6 +352,255 @@ Previous actions:
 
         return response, pyautogui_code
 
+    def parse_response(
+        self,
+        response: str,
+        original_width: int = None,
+        original_height: int = None,
+        processed_width: int = None,
+        processed_height: int = None,
+    ) -> Tuple[str, List[str]]:
+        """
+        Parse LLM response and convert it to low level action and pyautogui code.
+        """
+        low_level_instruction = ""
+        pyautogui_code: List[str] = []
+
+        if response is None or not response.strip():
+            return low_level_instruction, pyautogui_code
+
+        def adjust_coordinates(x: float, y: float) -> Tuple[int, int]:
+            if not (original_width and original_height):
+                return int(x), int(y)
+            if self.coordinate_type == "absolute":
+                # scale from processed pixels to original
+                if processed_width and processed_height:
+                    x_scale = original_width / processed_width
+                    y_scale = original_height / processed_height
+                    return int(x * x_scale), int(y * y_scale)
+                return int(x), int(y)
+            # relative: scale from 0..999 grid
+            x_scale = original_width / 999
+            y_scale = original_height / 999
+            return int(x * x_scale), int(y * y_scale)
+
+        def process_tool_call(json_str: str) -> None:
+            try:
+                tool_call = json.loads(json_str)
+                if tool_call.get("name") == "computer_use":
+                    args = tool_call["arguments"]
+                    action = args["action"]
+
+                    if action == "left_click":
+                        if "coordinate" in args:
+                            x, y = args["coordinate"]
+                            adj_x, adj_y = adjust_coordinates(x, y)
+                            pyautogui_code.append(f"pyautogui.click({adj_x}, {adj_y})")
+                        else:
+                            pyautogui_code.append("pyautogui.click()")
+
+                    elif action == "right_click":
+                        if "coordinate" in args:
+                            x, y = args["coordinate"]
+                            adj_x, adj_y = adjust_coordinates(x, y)
+                            pyautogui_code.append(
+                                f"pyautogui.rightClick({adj_x}, {adj_y})"
+                            )
+                        else:
+                            pyautogui_code.append("pyautogui.rightClick()")
+
+                    elif action == "middle_click":
+                        if "coordinate" in args:
+                            x, y = args["coordinate"]
+                            adj_x, adj_y = adjust_coordinates(x, y)
+                            pyautogui_code.append(
+                                f"pyautogui.middleClick({adj_x}, {adj_y})"
+                            )
+                        else:
+                            pyautogui_code.append("pyautogui.middleClick()")
+
+                    elif action == "double_click":
+                        if "coordinate" in args:
+                            x, y = args["coordinate"]
+                            adj_x, adj_y = adjust_coordinates(x, y)
+                            pyautogui_code.append(
+                                f"pyautogui.doubleClick({adj_x}, {adj_y})"
+                            )
+                        else:
+                            pyautogui_code.append("pyautogui.doubleClick()")
+
+                    elif action == "type":
+                        text = args.get("text", "")
+                        pyautogui_code.append(f"pyautogui.typewrite('{text}')")
+
+                    elif action == "key":
+                        keys = args.get("keys", [])
+                        if isinstance(keys, list):
+                            cleaned_keys = []
+                            for key in keys:
+                                if isinstance(key, str):
+                                    if key.startswith("keys=["):
+                                        key = key[6:]
+                                    if key.endswith("]"):
+                                        key = key[:-1]
+                                    if key.startswith("['") or key.startswith('["'):
+                                        key = key[2:] if len(key) > 2 else key
+                                    if key.endswith("']") or key.endswith('"]'):
+                                        key = key[:-2] if len(key) > 2 else key
+                                    key = key.strip()
+                                    cleaned_keys.append(key)
+                                else:
+                                    cleaned_keys.append(key)
+                            keys = cleaned_keys
+
+                        keys_str = ", ".join([f"'{key}'" for key in keys])
+                        if len(keys) > 1:
+                            pyautogui_code.append(f"pyautogui.hotkey({keys_str})")
+                        else:
+                            pyautogui_code.append(f"pyautogui.press({keys_str})")
+
+                    elif action == "scroll":
+                        pixels = args.get("pixels", 0)
+                        pyautogui_code.append(f"pyautogui.scroll({pixels})")
+
+                    elif action == "wait":
+                        pyautogui_code.append("WAIT")
+
+                    elif action == "terminate":
+                        pyautogui_code.append("DONE")
+
+                    elif action == "mouse_move":
+                        if "coordinate" in args:
+                            x, y = args["coordinate"]
+                            adj_x, adj_y = adjust_coordinates(x, y)
+                            pyautogui_code.append(
+                                f"pyautogui.moveTo({adj_x}, {adj_y})"
+                            )
+                        else:
+                            pyautogui_code.append("pyautogui.moveTo(0, 0)")
+
+                    elif action == "left_click_drag":
+                        if "coordinate" in args:
+                            x, y = args["coordinate"]
+                            adj_x, adj_y = adjust_coordinates(x, y)
+                            duration = args.get("duration", 0.5)
+                            pyautogui_code.append(
+                                f"pyautogui.dragTo({adj_x}, {adj_y}, duration={duration})"
+                            )
+                        else:
+                            pyautogui_code.append("pyautogui.dragTo(0, 0)")
+            except (json.JSONDecodeError, KeyError) as e:
+                logger.error(f"Failed to parse tool call: {e}")
+
+        lines = response.split("\n")
+        inside_tool_call = False
+        current_tool_call: List[str] = []
+
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+
+            if line.lower().startswith(("action:")):
+                if not low_level_instruction:
+                    low_level_instruction = line.split("Action:")[-1].strip()
+                continue
+
+            if line.startswith("<tool_call>"):
+                inside_tool_call = True
+                continue
+            elif line.startswith("</tool_call>"):
+                if current_tool_call:
+                    process_tool_call("\n".join(current_tool_call))
+                    current_tool_call = []
+                inside_tool_call = False
+                continue
+
+            if inside_tool_call:
+                current_tool_call.append(line)
+                continue
+
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    json_obj = json.loads(line)
+                    if "name" in json_obj and "arguments" in json_obj:
+                        process_tool_call(line)
+                except json.JSONDecodeError:
+                    pass
+
+        if current_tool_call:
+            process_tool_call("\n".join(current_tool_call))
+
+        if not low_level_instruction and len(pyautogui_code) > 0:
+            action_type = pyautogui_code[0].split(".", 1)[1].split("(", 1)[0]
+            low_level_instruction = f"Performing {action_type} action"
+
+        return low_level_instruction, pyautogui_code
+
+    @staticmethod
+    def _to_dashscope_messages(messages):
+        """
+        Convert messages built for OpenAI compat into DashScope MultiModalConversation format.
+        - "text" part  -> {"text": "..."}
+        - "image_url"  -> {"image": "<url-or-data-uri>"}
+        - "video_url"  -> {"video": "<url-or-data-uri>"}
+        """
+        ds_msgs = []
+        for m in messages:
+            role = m.get("role", "")
+            parts = m.get("content", [])
+            ds_content = []
+            for p in parts:
+                ptype = p.get("type")
+                if ptype == "text":
+                    ds_content.append({"text": p.get("text", "")})
+                elif ptype == "image_url":
+                    url = (p.get("image_url") or {}).get("url", "")
+                    # DashScope accepts http(s), file://, or data:image/*; keep as-is
+                    ds_content.append({"image": url})
+                elif ptype == "video_url":
+                    url = (p.get("video_url") or {}).get("url", "")
+                    ds_content.append({"video": url})
+                else:
+                    # If you ever pass raw assistant strings (no parts), tolerate it
+                    if isinstance(p, str):
+                        ds_content.append({"text": p})
+            # Also tolerate plain-string content (rare)
+            if not ds_content and isinstance(m.get("content"), str):
+                ds_content = [{"text": m["content"]}]
+            ds_msgs.append({"role": role, "content": ds_content})
+        return ds_msgs
+
+    @staticmethod
+    def _extract_text_from_dashscope_response(resp):
+        """Join all 'text' parts from the first choice, including reasoning if present."""
+        if hasattr(resp, "output"):
+            out = resp.output
+        else:
+            out = resp.get("output") if isinstance(resp, dict) else None
+        if not out:
+            return None
+        choices = getattr(out, "choices", None) if not isinstance(out, dict) else out.get("choices")
+        if not choices:
+            return None
+        msg = getattr(choices[0], "message", None) if not isinstance(choices[0], dict) else choices[0].get("message")
+        if not msg:
+            return None
+        content = getattr(msg, "content", None) if not isinstance(msg, dict) else msg.get("content", [])
+        if not content:
+            return None
+        
+        # Extract reasoning content if present (for thinking models)
+        reasoning_content = getattr(msg, "reasoning_content", None) if not isinstance(msg, dict) else msg.get("reasoning_content", None)
+        
+        content_text = "".join(part.get("text", "") for part in content if isinstance(part, dict) and "text" in part)
+        
+        # Format with thinking tags if reasoning exists
+        if reasoning_content is not None:
+            return f"<think>\n{reasoning_content}\n</think>\n\n{content_text}"
+        else:
+            return content_text
+
     @backoff.on_exception(
         backoff.constant,
         (
@@ -331,14 +608,23 @@ Previous actions:
             openai.RateLimitError,
             openai.BadRequestError,
             openai.InternalServerError,
+            InvalidArgument,
+            ResourceExhausted,
+            InternalServerError,
+            BadRequest,
         ),
         interval=30,
         max_tries=5,
     )
     def call_llm(self, payload, model):
-        """Call LLM using OpenRouter API (OpenAI-compatible)."""
         messages = payload["messages"]
-        return self._call_llm_openai(messages, model)
+
+        if self.api_backend == "openai":
+            return self._call_llm_openai(messages, model)
+        elif self.api_backend == "dashscope":
+            return self._call_llm_dashscope(messages, model)
+        else:
+            raise ValueError(f"Unknown API backend: {self.api_backend}")
 
     def _call_llm_openai(self, messages, model):
         """Call LLM using OpenAI SDK (compatible with OpenAI-compatible endpoints)."""
@@ -365,6 +651,63 @@ Previous actions:
                 break
         return ""
 
+    def _call_llm_dashscope(self, messages, model):
+        """Call LLM using DashScope SDK."""
+        dashscope.base_http_api_url = os.environ.get("DASHSCOPE_BASE_URL", "https://dashscope.aliyuncs.com/api/v1")
+        dashscope.api_key = os.environ.get("DASHSCOPE_API_KEY", "sk-123")
+
+        # Convert message schema
+        ds_messages = self._to_dashscope_messages(messages)
+
+        # Retry loop
+        last_err = None
+        for attempt in range(1, MAX_RETRY_TIMES + 1):
+            thinking_status = f" (thinking={self.enable_thinking})" if self.enable_thinking else ""
+            logger.info(f"[DashScope] Generating content with model: {model}, thinking_status: {thinking_status} (attempt {attempt}/{MAX_RETRY_TIMES})")
+            try:
+                # Build API call parameters
+                call_params = {
+                    "model": model,
+                    "messages": ds_messages,
+                    "max_tokens": self.max_tokens,
+                    # "temperature": self.temperature,
+                    # "top_p": self.top_p,
+                    "vl_high_resolution_images": True,
+                }
+                
+                # Add thinking parameters if enabled
+                if self.enable_thinking:
+                    call_params["enable_thinking"] = True
+                    call_params["thinking_budget"] = self.thinking_budget
+                
+                resp = MultiModalConversation.call(**call_params)
+
+                if getattr(resp, "status_code", None) not in (None, HTTPStatus.OK):
+                    code = getattr(resp, "code", "")
+                    msg = getattr(resp, "message", "")
+                    reqid = getattr(resp, "request_id", "")
+                    logger.warning(f"[DashScope] non-OK response (id={reqid}): {code} {msg}")
+                    last_err = RuntimeError(f"DashScope status {resp.status_code}: {code} {msg}")
+                    time.sleep(1.5 * attempt)
+                    continue
+
+                text = self._extract_text_from_dashscope_response(resp)
+                if not text:
+                    raise ValueError("DashScope response has no text content")
+                return text
+
+            except Exception as e:
+                last_err = e
+                logger.error(f"[DashScope] call failed: {e}")
+                if attempt < MAX_RETRY_TIMES:
+                    time.sleep(1.5 * attempt)
+                    continue
+                break
+
+        if last_err:
+            raise last_err
+        return ""
+
     def reset(self, _logger=None):
         global logger
         logger = (
@@ -380,4 +723,5 @@ Previous actions:
         self.observations = []
         self.responses = []
         self.screenshots = []
+
 

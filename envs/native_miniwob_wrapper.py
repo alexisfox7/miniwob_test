@@ -217,7 +217,8 @@ class NativeMiniWoBWrapper:
             print(f"Click at coords: ({x}, {y})")
 
             # Draw visual indicator at exact click position
-            self._draw_click_indicator(x, y)
+            # DISABLED: Green circles confuse the vision model
+            # self._draw_click_indicator(x, y)
 
             return {
                 "action_type": 2,  # CLICK_COORDS

@@ -71,6 +71,7 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
         max_tokens=cfg.get("max_tokens", 4096),
         top_p=cfg.get("top_p", 0.9),
         temperature=cfg.get("temperature", 0.0),
+        api_backend="openai",  # Use OpenAI-compatible API (OpenRouter)
     )
     agent.reset(logger)
 
@@ -105,7 +106,6 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
                 "screen_height": actual_height
             }
             response, pyauto = agent.predict(instruction, obs_dict)
-            logger.info(f"Agent response: {response}")
             logger.info(f"PyAutoGUI actions: {pyauto}")
             logger.info(f"Using screen dimensions: {actual_width}x{actual_height}")
         except Exception as e:
