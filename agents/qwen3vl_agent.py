@@ -78,7 +78,6 @@ class Qwen3VLAgent:
         enable_thinking: bool = False,  # enable thinking mode for dashscope
         thinking_budget: int = 32768,  # token budget for reasoning
         enable_structured_thoughts: bool = False,  # enable observation -> thought -> action format
-        min_steps_before_terminate: int = 3,  # min steps before allowing termination
     ):
         self.platform = platform
         self.model = model
@@ -94,7 +93,6 @@ class Qwen3VLAgent:
         self.enable_thinking = enable_thinking
         self.thinking_budget = thinking_budget
         self.enable_structured_thoughts = enable_structured_thoughts
-        self.min_steps_before_terminate = min_steps_before_terminate
 
         assert action_space in ["pyautogui"], "Invalid action space"
         assert observation_type in ["screenshot"], "Invalid observation type"
@@ -220,17 +218,6 @@ For each function call, return a json object with function name and arguments wi
 <tool_call>
 {"name": <function-name>, "arguments": <args-json-object>}
 </tool_call>
-
-# CRITICAL RULES - READ CAREFULLY
-
-1. **NEVER terminate on the first action.** You MUST take at least 2-3 actions before terminating.
-2. After clicking, ALWAYS wait (use wait action) and take another screenshot to verify success.
-3. **DO NOT** terminate unless you can CLEARLY SEE in the screenshot that the task is 100% complete.
-4. After each action, carefully examine the NEW screenshot to verify the action succeeded.
-5. **CRITICAL**: If your click fails (no change in screenshot), DO NOT repeat the exact same coordinates. Try DIFFERENT coordinates.
-6. Before terminating, explicitly state in Observation: "I can see that [specific evidence of completion]"
-7. Before terminating, explicitly state in Thought: "The task is complete because [specific reason]"
-8. Only use terminate when you have VERIFIED completion in the current screenshot.
 
 # Response Format
 
@@ -436,17 +423,6 @@ Previous actions:
             processed_height,
         )
 
-        # Validate termination to prevent premature exits
-        termination_requested = "DONE" in pyautogui_code
-        termination_blocked = False
-        if termination_requested:
-            if not self._validate_termination(response, current_step):
-                logger.warning(f"Termination validation failed at step {current_step}, forcing wait")
-                pyautogui_code = [code for code in pyautogui_code if code != "DONE"]
-                if not pyautogui_code:
-                    pyautogui_code = ["WAIT"]
-                termination_blocked = True
-
         # Debug: save model response and parsed actions
         try:
             response_file_path = os.path.join(
@@ -457,8 +433,6 @@ Previous actions:
                 "raw_response": response,
                 "parsed_instruction": low_level_instruction,
                 "parsed_actions": pyautogui_code,
-                "termination_requested": termination_requested,
-                "termination_blocked": termination_blocked,
                 "timestamp": datetime.now().isoformat()
             }
             with open(response_file_path, "w") as f:
@@ -668,63 +642,6 @@ Previous actions:
 
         return low_level_instruction, pyautogui_code
 
-    def _validate_termination(self, response: str, step_num: int) -> bool:
-        """
-        Validate if termination is appropriate.
-        Works with both simple and structured thought formats.
-
-        Args:
-            response: Full model response
-            step_num: Current step number
-
-        Returns:
-            True if termination is allowed, False if blocked
-        """
-        # block before min steps
-        min_steps = self.min_steps_before_terminate
-        if step_num < min_steps:
-            logger.warning(f"Blocking termination at step {step_num} (min {min_steps})")
-            return False
-
-        # if structured thoughts enabled, stricter validation
-        if self.enable_structured_thoughts:
-            has_observation = "## Observation:" in response or "## observation:" in response
-            has_thought = "## Thought:" in response or "## thought:" in response
-
-            if not (has_observation and has_thought):
-                logger.warning("Missing Observation or Thought section in structured mode, blocking termination")
-                return False
-
-            # require explicit completion confirmation in structured mode
-            completion_keywords = [
-                "task is complete", "task complete", "successfully completed",
-                "task is finished", "task finished", "completed successfully",
-                "objective achieved", "task done", "all requirements met"
-            ]
-
-            response_lower = response.lower()
-            has_completion = any(keyword in response_lower for keyword in completion_keywords)
-
-            if not has_completion:
-                logger.warning("No explicit task completion confirmation in structured mode, blocking termination")
-                return False
-
-        # check for verification keywords (looser for simple mode)
-        verification_keywords = [
-            "verified", "confirmed", "can see", "shows that",
-            "task is complete", "successfully completed", "finished",
-            "task done", "completed successfully", "objective achieved",
-            "successfully clicked", "visible", "appears", "complete"
-        ]
-
-        response_lower = response.lower()
-        has_verification = any(keyword in response_lower for keyword in verification_keywords)
-
-        if not has_verification:
-            logger.warning("No verification evidence in response, blocking termination")
-            return False
-
-        return True
 
     @staticmethod
     def _to_dashscope_messages(messages):

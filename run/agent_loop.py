@@ -70,7 +70,6 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
         temperature=cfg.get("temperature", 0.0),
         api_backend="openai",  # openrouter
         enable_structured_thoughts=cfg.get("enable_structured_thoughts", False),
-        min_steps_before_terminate=cfg.get("min_steps_before_terminate", 3),
     )
     agent.reset(logger)
 
