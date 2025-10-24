@@ -7,7 +7,7 @@ import io
 import json
 from typing import Dict, Tuple
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from miniwob.environment import MiniWoBEnvironment
 from miniwob.action import ActionTypes
 
@@ -15,7 +15,7 @@ from miniwob.action import ActionTypes
 class MiniWoBWrapper:
     """Wrapper for native MiniWoB++ that provides screenshot and instruction interface."""
 
-    def __init__(self, task_id: str, seed: int = 0, headless: bool = False):
+    def __init__(self, task_id: str, seed: int = 0, headless: bool = False, visual_indicators: bool = False):
         """
         Initialize native MiniWoB++ environment wrapper.
 
@@ -23,10 +23,13 @@ class MiniWoBWrapper:
             task_id: The MiniWoB++ task identifier (e.g., "click-button")
             seed: Random seed for reproducibility
             headless: Whether to run browser in headless mode
+            visual_indicators: Whether to draw visual indicators (circles) at click locations
         """
         self.task_id = task_id
         self.seed = seed
         self.headless = headless
+        self.visual_indicators = visual_indicators
+        self.last_click_coords = None  # Store last click coordinates for visualization
 
         # base url
         import os
@@ -158,6 +161,11 @@ class MiniWoBWrapper:
                 "info": filtered_info,
             }
 
+        # Show visual indicator BEFORE executing action
+        if self.visual_indicators and action.get("type") == "click":
+            x, y = action.get("x", 0), action.get("y", 0)
+            self._show_click_indicator_on_browser(int(x), int(y))
+
         # convert action
         miniwob_action = self._convert_action(action)
 
@@ -212,6 +220,9 @@ class MiniWoBWrapper:
             x, y = action.get("x", 0), action.get("y", 0)
             print(f"Click at coords: ({x}, {y})")
 
+            # Store coordinates for visual indicator
+            self.last_click_coords = (int(x), int(y))
+
             return {
                 "action_type": 2,  # CLICK_COORDS
                 "coords": np.array([x, y], dtype=np.float32),
@@ -234,6 +245,102 @@ class MiniWoBWrapper:
 
         # default: no-op
         return {"action_type": 0}
+
+    def _show_click_indicator_on_browser(self, x: int, y: int):
+        """Draw a visual indicator on the browser window at the specified coordinates.
+
+        Args:
+            x: X coordinate
+            y: Y coordinate
+        """
+        if not hasattr(self, 'env') or not hasattr(self.env, 'instance'):
+            return
+
+        try:
+            # JavaScript to create a visual indicator overlay
+            js_code = f"""
+            (function() {{
+                // Remove any existing indicator
+                var existing = document.getElementById('agent-click-indicator');
+                if (existing) {{
+                    existing.remove();
+                }}
+
+                // Create new indicator
+                var indicator = document.createElement('div');
+                indicator.id = 'agent-click-indicator';
+                indicator.style.position = 'absolute';
+                indicator.style.left = '{x - 8}px';
+                indicator.style.top = '{y - 8}px';
+                indicator.style.width = '16px';
+                indicator.style.height = '16px';
+                indicator.style.borderRadius = '50%';
+                indicator.style.backgroundColor = 'rgba(147, 51, 234, 0.6)';
+                indicator.style.border = '2px solid white';
+                indicator.style.pointerEvents = 'none';
+                indicator.style.zIndex = '999999';
+                indicator.style.boxShadow = '0 0 10px rgba(147, 51, 234, 0.8)';
+
+                // Add to task area
+                var taskArea = document.getElementById('area') || document.body;
+                taskArea.appendChild(indicator);
+
+                // Fade out after 1 second
+                setTimeout(function() {{
+                    indicator.style.transition = 'opacity 0.5s';
+                    indicator.style.opacity = '0';
+                    setTimeout(function() {{
+                        indicator.remove();
+                    }}, 500);
+                }}, 1000);
+            }})();
+            """
+
+            # Execute JavaScript on the browser
+            self.env.instance.driver.execute_script(js_code)
+
+            # Small delay to ensure indicator is visible before click
+            import time
+            time.sleep(0.3)
+        except Exception as e:
+            # If JavaScript injection fails, silently continue
+            pass
+
+    def _draw_visual_indicator(self, img: Image.Image, x: int, y: int) -> Image.Image:
+        """Draw a visual indicator (circle) at the specified coordinates.
+
+        Args:
+            img: PIL Image to draw on
+            x: X coordinate
+            y: Y coordinate
+
+        Returns:
+            Modified PIL Image with visual indicator
+        """
+        # Create a copy to avoid modifying the original
+        img_copy = img.copy()
+        draw = ImageDraw.Draw(img_copy)
+
+        # Draw a purple circle (similar to MiniWoB default)
+        radius = 8
+        color = (147, 51, 234, 200)  # Purple with some transparency
+        outline_color = (255, 255, 255, 255)  # White outline
+
+        # Draw white outline
+        draw.ellipse(
+            [(x - radius - 1, y - radius - 1), (x + radius + 1, y + radius + 1)],
+            outline=outline_color,
+            width=2
+        )
+
+        # Draw purple circle
+        draw.ellipse(
+            [(x - radius, y - radius), (x + radius, y + radius)],
+            fill=color,
+            outline=color
+        )
+
+        return img_copy
 
     def _get_screenshot(self) -> bytes:
         """Get screenshot as PNG bytes."""
@@ -258,6 +365,11 @@ class MiniWoBWrapper:
             screenshot_array = (screenshot_array * 255).astype(np.uint8)
 
         img = Image.fromarray(screenshot_array)
+
+        # Add visual indicator if enabled and we have click coordinates
+        if self.visual_indicators and self.last_click_coords is not None:
+            x, y = self.last_click_coords
+            img = self._draw_visual_indicator(img, x, y)
 
         # Convert to PNG bytes
         buffer = io.BytesIO()

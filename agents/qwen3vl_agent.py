@@ -655,8 +655,16 @@ Previous actions:
             process_tool_call("\n".join(current_tool_call))
 
         if not low_level_instruction and len(pyautogui_code) > 0:
-            action_type = pyautogui_code[0].split(".", 1)[1].split("(", 1)[0]
-            low_level_instruction = f"Performing {action_type} action"
+            first_action = pyautogui_code[0]
+            if first_action == "DONE":
+                low_level_instruction = "Terminating task"
+            elif first_action == "WAIT":
+                low_level_instruction = "Waiting"
+            elif "." in first_action:
+                action_type = first_action.split(".", 1)[1].split("(", 1)[0]
+                low_level_instruction = f"Performing {action_type} action"
+            else:
+                low_level_instruction = "Performing action"
 
         return low_level_instruction, pyautogui_code
 

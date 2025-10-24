@@ -11,7 +11,7 @@ headless: false
 # qwen/qwen-2-vl-72b-instruct
 # google/gemini-2.5-flash
 #model: "qwen/qwen3-vl-8b-instruct"
-model: "openai/gpt-4o-mini"
+model: "qwen/qwen3-vl-8b-instruct"
 
 
 # # of history steps to keep in context w screenshot
@@ -38,6 +38,9 @@ tasks:
   - "click-link"
 
 log_dir: "logs"
+
+# Visual indicators: show a circle where the agent clicks
+visual_indicators: true
 
 # Model parameters
 max_tokens: 4096  

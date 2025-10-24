@@ -56,7 +56,8 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
     env = MiniWoBWrapper(
         task_id=task_id,
         seed=cfg.get("seed", 0) + episode_num,
-        headless=cfg.get("headless", False)
+        headless=cfg.get("headless", False),
+        visual_indicators=cfg.get("visual_indicators", False)
     )
 
     # init agent
