@@ -19,6 +19,7 @@ load_dotenv() # load api key
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from agents.qwen3vl_agent import Qwen3VLAgent
+from agents.uitars_agent import UITARSAgent
 from envs.miniwob_wrapper import MiniWoBWrapper
 from envs.miniwob_executor import parse_pyautogui_to_env
 from eval.metrics import EpisodeMeter, compute_metrics
@@ -60,18 +61,34 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
         visual_indicators=cfg.get("visual_indicators", False)
     )
 
-    # init agent
-    agent = Qwen3VLAgent(
-        model=cfg.get("model", "qwen/qwen3-vl-8b-instruct"),
-        coordinate_type=cfg.get("coordinate_type", "relative"),
-        history_n=cfg.get("history_n", 4),
-        max_tokens=cfg.get("max_tokens", 4096),
-        top_p=cfg.get("top_p", 0.9),
-        temperature=cfg.get("temperature", 0.0),
-        api_backend="openai",  # openrouter
-        enable_structured_thoughts=cfg.get("enable_structured_thoughts", False),
-    )
-    agent.reset(logger)
+    # init agent based on agent_type
+    agent_type = cfg.get("agent_type", "qwen3vl")
+
+    if agent_type == "uitars":
+        agent = UITARSAgent(
+            model=cfg.get("model", "bytedance/ui-tars-1.5-7b"),
+            coordinate_type=cfg.get("coordinate_type", "relative"),
+            history_n=cfg.get("history_n", 4),
+            max_tokens=cfg.get("max_tokens", 2000),
+            top_p=cfg.get("top_p", 0.9),
+            temperature=cfg.get("temperature", 0.0),
+        )
+        agent.reset(logger)
+    else:  # default to qwen3vl
+        agent = Qwen3VLAgent(
+            model=cfg.get("model", "qwen/qwen3-vl-8b-instruct"),
+            coordinate_type=cfg.get("coordinate_type", "relative"),
+            history_n=cfg.get("history_n", 4),
+            max_tokens=cfg.get("max_tokens", 4096),
+            top_p=cfg.get("top_p", 0.9),
+            temperature=cfg.get("temperature", 0.0),
+            api_backend="openai",  # openrouter
+            enable_structured_thoughts=cfg.get("enable_structured_thoughts", False),
+            enable_explicit_reflection=cfg.get("enable_explicit_reflection", False),
+            skip_historical_screenshots=cfg.get("skip_historical_screenshots", False),
+            disable_history=cfg.get("disable_history", False),
+        )
+        agent.reset(logger)
 
     # init metrics
     meter = EpisodeMeter(task_id, log_dir=cfg.get("log_dir", "logs"))

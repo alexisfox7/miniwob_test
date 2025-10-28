@@ -307,7 +307,10 @@ class MiniWoBWrapper:
             pass
 
     def _draw_visual_indicator(self, img: Image.Image, x: int, y: int) -> Image.Image:
-        """Draw a visual indicator (circle) at the specified coordinates.
+        """Draw a visual indicator (small circle) at the specified coordinates.
+
+        IMPORTANT: This circle shows EXACTLY WHERE YOU CLICKED, not whether you succeeded!
+        A small precise marker helps the agent understand click position accuracy.
 
         Args:
             img: PIL Image to draw on
@@ -321,16 +324,16 @@ class MiniWoBWrapper:
         img_copy = img.copy()
         draw = ImageDraw.Draw(img_copy)
 
-        # Draw a purple circle (similar to MiniWoB default)
-        radius = 8
-        color = (147, 51, 234, 200)  # Purple with some transparency
+        # Draw a small purple circle to show exact click point (not success indicator!)
+        radius = 3  # Reduced from 8 to be more precise
+        color = (147, 51, 234, 255)  # Purple, fully opaque
         outline_color = (255, 255, 255, 255)  # White outline
 
         # Draw white outline
         draw.ellipse(
             [(x - radius - 1, y - radius - 1), (x + radius + 1, y + radius + 1)],
             outline=outline_color,
-            width=2
+            width=1
         )
 
         # Draw purple circle

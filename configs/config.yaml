@@ -2,16 +2,24 @@ seed: 0
 
 headless: false
 
-# openrouter:
-#   - "qwen/qwen3-vl-8b-instruct" 
-#   - "openai/gpt-4o-mini" 
-#   - "qwen/qwen-2-vl-72b-instruct" 
-#   - "anthropic/claude-3-5-sonnet" 
-#   - "openai/gpt-4-vision-preview"
-# qwen/qwen-2-vl-72b-instruct
-# google/gemini-2.5-flash
-#model: "google/gemini-2.5-flash"
+# Agent type: "qwen3vl" or "uitars"
+agent_type: "qwen3vl"
+
+# OpenRouter models
 model: "qwen/qwen3-vl-8b-instruct"
+# Other available OpenRouter models:
+#   - "qwen/qwen3-vl-8b-instruct"
+#   - "qwen/qwen3-vl-30b-a3b-thinking"
+#   - "qwen/qwen3-vl-30b-a3b-instruct"
+#   - "bytedance/ui-tars-1.5-7b"
+#   - "openai/gpt-4o-mini"
+#   - "anthropic/claude-3-5-sonnet"
+#   - "openai/gpt-4-vision-preview"
+#   - "google/gemini-2.5-flash"
+
+# vLLM server model (commented out - using OpenRouter)
+# Note: Model name must match EXACTLY what vLLM is serving
+# model: "Qwen/Qwen3-VL-30B-A3B-Instruct"  # DCC self-hosted (adjust if different)
 
 
 # # of history steps to keep in context w screenshot
@@ -25,13 +33,54 @@ coordinate_type: "relative"
 # forces model to think step-by-step with explicit reasoning
 enable_structured_thoughts: true
 
+# explicit reflection: use more directive prompt to force failure detection
+# requires enable_structured_thoughts: true to take effect
+# set to false to revert to original prompt
+enable_explicit_reflection: false
+
+# skip historical screenshots: only show current screenshot, not history
+# this makes prompts shorter and forces model to rely on text conversation
+# set to false to include all screenshots in history
+# IMPORTANT: Set to false so agent can see purple markers showing where it clicked
+skip_historical_screenshots: false
+
+# EXPERIMENT: disable history completely - each step is fresh
+# This tests if deterministic coordinates are caused by history
+# Set to true to make each step independent (no history passed to model)
+disable_history: true
+
 # max steps per episode
 max_steps: 30
 
 tasks:
-  - "click-button"
-  - "click-checkboxes"
+  # Run only click-link task
   - "click-link"
+
+  # Other tasks (commented out)
+  # - "click-button"
+  # - "click-checkboxes"
+  # - "click-test"
+  # - "click-widget"
+  # - "click-dialog"
+  # - "click-option"
+  # - "click-shades"
+  # - "click-shape"
+  # - "click-tab"
+  # - "click-menu"
+  # - "enter-text"
+  # - "enter-password"
+  # - "enter-text-dynamic"
+  # - "enter-time"
+  # - "login-user"
+  # - "navigate-tree"
+  # - "search-engine"
+  # - "choose-date"
+  # - "choose-list"
+  # - "focus-text"
+  # - "focus-text-2"
+  # - "copy-paste"
+  # - "count-shape"
+  # - "identify-shape"
 
 log_dir: "logs"
 
@@ -39,6 +88,6 @@ log_dir: "logs"
 visual_indicators: true
 
 # Model parameters
-max_tokens: 4096  
+max_tokens: 8192  # Increased for thinking model to have more room for reasoning
 top_p: 0.9
-temperature: 0.3  
+temperature: 0.0  # Low temperature for more deterministic output  
