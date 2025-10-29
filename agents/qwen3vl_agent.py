@@ -19,11 +19,12 @@ from google.api_core.exceptions import (
     ResourceExhausted,
     InternalServerError,
     BadRequest,
-)
+) 
 from agents.qwen_vl_utils import smart_resize
 
 
-logger = None
+# Module-level logger
+logger = logging.getLogger(__name__)
 
 MAX_RETRY_TIMES = 5
 
@@ -31,27 +32,22 @@ MAX_RETRY_TIMES = 5
 def encode_image(image_content):
     return base64.b64encode(image_content).decode("utf-8")
 
-
 def process_image(image_bytes):
     """
-    Process an image for Qwen VL models.
-    Pads to multiple of 32 to avoid aspect ratio distortion.
+    Process an image for Qwen VL models (thinking variant).
+    Uses a tighter resize cap consistent with the thinking DUN agent.
     """
     image = Image.open(BytesIO(image_bytes))
     width, height = image.size
 
-    # pad to nearest multiple of 32 instead of stretching
-    factor = 32
-    padded_width = ((width + factor - 1) // factor) * factor
-    padded_height = ((height + factor - 1) // factor) * factor
+    resized_height, resized_width = smart_resize(
+        height=height,
+        width=width,
+        factor=32,
+        max_pixels=16 * 16 * 4 * 12800,
+    )
 
-    # only pad if needed
-    if padded_width != width or padded_height != height:
-        # create new image with padding
-        padded_image = Image.new('RGB', (padded_width, padded_height), color=(0, 0, 0))
-        # paste original in top-left
-        padded_image.paste(image, (0, 0))
-        image = padded_image
+    image = image.resize((resized_width, resized_height))
 
     buffer = BytesIO()
     image.save(buffer, format="PNG")
@@ -68,7 +64,7 @@ class Qwen3VLAgent:
         model: str = "qwen3-vl",
         max_tokens: int = 32768,
         top_p: float = 0.9,
-        temperature: float = 0.0,
+        temperature: float = 0.3,
         action_space: str = "pyautogui",
         observation_type: str = "screenshot",
         history_n: int = 4,
@@ -120,17 +116,14 @@ class Qwen3VLAgent:
 
         image = Image.open(BytesIO(screenshot_bytes))
         width, height = image.size
-        print(f"Original screen resolution: {width}x{height}")
+        logger.debug(f"Original screen resolution: {width}x{height}")
 
         processed_image = process_image(screenshot_bytes)
         processed_img = Image.open(
             BytesIO(base64.b64decode(processed_image))
         )
         processed_width, processed_height = processed_img.size
-        print(
-            "Processed image resolution: "
-            f"{processed_width}x{processed_height}"
-        )
+        logger.debug(f"Processed image resolution: {processed_width}x{processed_height}")
 
         # DISABLE_HISTORY: Skip storing screenshot if history is disabled
         if not self.disable_history:
@@ -224,268 +217,21 @@ class Qwen3VLAgent:
             }
         }
 
-        # build system prompt based on structured thoughts setting
-        if self.enable_structured_thoughts:
-            if self.enable_explicit_reflection:
-                # More explicit/directive prompt for better failure detection
-                system_prompt = """# Tools
+        # Build simple system prompt
+        system_prompt = """# Tools
 
-You may call one or more functions to assist with the user query.
+You may call one or more functions to assist with the user query. 
 
-You are provided with function signatures within <tools></tools> XML tags:
-<tools>
-""" + json.dumps(tools_def) + """
-</tools>
+Your response must ONLY contain: Action text + <tool_call> block
 
-For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+CORRECT EXAMPLE:
+Action: Click the login button
 <tool_call>
-{"name": <function-name>, "arguments": <args-json-object>}
+{"name": "computer_use", "arguments": {"action": "left_click", "coordinate": [500, 300]}}
 </tool_call>
 
-# Response Format
-
-For each step, provide your response in this EXACT format:
-
-## Observation:
-Describe the current state based on the screenshot in detail:
-- What elements do you see (buttons, links, text, forms)?
-- What is the current state of the interface?
-🚨 CRITICAL - READ THIS CAREFULLY 🚨
-
-**PURPLE CIRCLE/DOT IS JUST A POSITION MARKER - IT DOES NOT MEAN SUCCESS!**
-
-❌ WRONG THINKING (DO NOT DO THIS):
-"I see a purple circle around the 'nam' link. The visual indicator confirms the action was performed correctly. Task complete!"
-"Since the goal was to click on 'nam' and the visual indicator confirms this action has been performed correctly, there are no further steps required."
-
-✅ CORRECT THINKING (DO THIS):
-"I see a purple dot near the 'nam' link in the previous screenshot. Let me check if the PAGE STATE CHANGED:
-- Previous screenshot: Shows 'nam' link, purple dot visible
-- Current screenshot: Shows 'nam' link, page looks IDENTICAL
-- Conclusion: The page did NOT change, which means my click FAILED to activate the link. I need to try again with adjusted coordinates."
-
-**THE ONLY WAY TO CONFIRM SUCCESS:**
-1. Compare previous screenshot vs current screenshot
-2. Look for ACTUAL CHANGES: new page loaded, link color changed, dialog appeared, etc.
-3. Purple circle near target + NO state change = FAILED CLICK (you missed by a few pixels)
-
-**FORBIDDEN PHRASES - NEVER SAY THESE:**
-❌ "visual indicator confirms that this action has been performed correctly"
-❌ "the purple circle shows the task is complete"
-❌ "the visual indicator shows success"
-❌ "since I can see the purple circle around [target], the action succeeded"
-
-- Has the page state ACTUALLY changed from the previous screenshot?
-  * New page loaded? Links changed color? Dialog appeared? Form submitted?
-  * If NO visible change = previous action FAILED regardless of purple circle position
-- Any content relevant to achieving the task goal.
-
-## Thought:
-
-CRITICAL: You MUST analyze your previous action before planning the next one.
-
-If this is NOT the first step, you MUST answer these questions:
-
-1. WHAT DID I DO LAST?
-   - State the EXACT action you took (e.g., "I clicked at coordinates [X, Y]")
-   - Look at your previous response in the conversation history
-   - Write out the exact coordinates: "My last click was at [X, Y]"
-
-2. WHERE DID MY CLICK LAND? (LOOK AT PURPLE DOT!)
-   - **Look at the PREVIOUS screenshot for a small PURPLE DOT/CIRCLE - this shows where you actually clicked**
-   - Describe the purple dot's position relative to the target element
-   - Example: "The purple dot is 20 pixels to the left of the link I wanted to click"
-   - Calculate the offset you need to correct: "I need to move right by ~20 pixels"
-
-3. DID IT WORK? (MANDATORY STATE CHANGE CHECK!)
-   - **🚨 FORBIDDEN: You may NOT say "visual indicator confirms success" 🚨**
-   - **🚨 FORBIDDEN: Purple circle does NOT mean the action worked! 🚨**
-
-   **MANDATORY CHECKLIST - Answer these explicitly:**
-   a) "Looking at the PREVIOUS screenshot, what did I see?" [describe]
-   b) "Looking at the CURRENT screenshot, what do I see?" [describe]
-   c) "What is DIFFERENT between them?" [list specific changes OR say "NOTHING CHANGED"]
-   d) "Did the page state change?" [YES with evidence / NO]
-
-   **If NOTHING CHANGED = CLICK FAILED!**
-   - Previous screenshot: same page, same elements, purple dot visible
-   - Current screenshot: same page, same elements (maybe new purple dot)
-   - Diagnosis: NO state change = my click MISSED the target element
-
-   **Examples of what STATE CHANGE looks like:**
-   ✅ "Previous: 'Home' link in black. Current: 'Home' link in purple (visited color) = SUCCESS"
-   ✅ "Previous: Login form visible. Current: Dashboard page loaded = SUCCESS"
-   ✅ "Previous: No dialog. Current: Alert dialog appeared = SUCCESS"
-   ❌ "Previous: 'nam' link visible. Current: 'nam' link visible, looks identical = FAILED"
-
-   **Common mistake:** "I see a purple circle around the link, so it must have worked" ❌ WRONG!
-   **Correct thinking:** "I see a purple dot near the link, but the page looks identical = my click missed by a few pixels" ✅
-
-3. 🚨🚨🚨 COORDINATE REPETITION IS ABSOLUTELY FORBIDDEN 🚨🚨🚨
-
-   **CRITICAL: YOU ARE STUCK IN A LOOP! READ THIS CAREFULLY!**
-
-   - Look at your conversation history above RIGHT NOW
-   - What were the EXACT coordinates you used in your last attempt? WRITE THEM DOWN: [___, ___]
-   - What coordinates are you about to output? WRITE THEM DOWN: [___, ___]
-   - **CALCULATE THE DIFFERENCE:** New_X - Old_X = ___ , New_Y - Old_Y = ___
-   - **ARE THEY THE SAME?** If difference is less than 15 pixels in EITHER direction = YOU'RE REPEATING!
-
-   🛑 IF YOU'RE ABOUT TO USE COORDINATES WITHIN 15 PIXELS OF YOUR LAST ATTEMPT = STOP IMMEDIATELY!
-
-   **WHY YOU'RE STUCK:**
-   - You clicked [813, 392] → it failed
-   - You analyzed it correctly
-   - But then you output [813, 392] AGAIN ← THIS IS THE PROBLEM!
-   - The model converts both to the same pixel location (130, 82)
-   - You must output DRASTICALLY DIFFERENT coordinates!
-
-   **MANDATORY COORDINATE VARIATION - NO EXCEPTIONS:**
-   - If previous click at [813, 392] failed → try [795, 392] or [830, 392] or [813, 410]
-   - MINIMUM change required: 15-25 pixels in at least ONE direction
-   - Try clicking 20 pixels LEFT: [old_x - 20, old_y]
-   - Try clicking 20 pixels RIGHT: [old_x + 20, old_y]
-   - Try clicking 20 pixels UP: [old_x, old_y - 20]
-   - Try clicking 20 pixels DOWN: [old_x, old_y + 20]
-   - DOCUMENT: "Previous [X1, Y1] → New [X2, Y2] → Difference: [X2-X1, Y2-Y1] pixels"
-
-4. WHAT DIFFERENT COORDINATES WILL I USE?
-   - **Step 1:** Previous coordinates: [write exact numbers]
-   - **Step 2:** Purple marker offset: [e.g., "marker is 20 pixels left of target"]
-   - **Step 3:** Calculate new coordinates with offset:
-     * If marker is left of target → add 15-25 to X
-     * If marker is right of target → subtract 15-25 from X
-     * If marker is above target → add 15-25 to Y
-     * If marker is below target → subtract 15-25 from Y
-   - **Step 4:** New coordinates: [MUST be 15+ pixels different]
-   - **Step 5:** Verify difference: X_diff = [calc], Y_diff = [calc]
-   - **Step 6:** Is |X_diff| > 10 OR |Y_diff| > 10? If NO, add more offset!
-   - **Step 7:** Reasoning: "Moving from [old] to [new] because marker shows I was [offset] from target"
-
-Then plan your next action:
-- What is the most logical next action?
-- How is this NUMERICALLY different from what I just tried? (state the coordinate difference)
-- Based on the purple marker, why will this specific location work better?
-
-## Action:
-[One clear sentence describing what to do]
-
-<tool_call>
-{"name": <function-name>, "arguments": <args-json-object>}
-</tool_call>
-
-STRICT RULES - VIOLATION MEANS FAILURE:
-- ALWAYS include all three sections: Observation, Thought, and Action.
-- In Observation, you MUST look for purple circle/dot markers showing your previous click positions
-- In Thought, you MUST explicitly answer the mandatory checklist questions (a, b, c, d)
-- In Thought, you MUST explicitly reflect on the previous action if one exists
-- In Thought, you MUST analyze the purple marker's position relative to the target
-- In Thought, you MUST write out: "Previous coordinates: [X, Y]" and "New coordinates: [A, B]"
-- In Thought, you MUST explain how you used the purple marker to calculate the offset
-
-🚨 FORBIDDEN PHRASES - AUTOMATIC FAILURE IF YOU SAY THESE 🚨
-- NEVER say: "visual indicator confirms that this action has been performed correctly"
-- NEVER say: "the purple circle shows the task is complete"
-- NEVER say: "since the visual indicator confirms" or "the visual indicator shows success"
-- NEVER say: "there are no further steps required" unless you explicitly verified STATE CHANGE
-- You MUST use state change evidence to determine success, NOT purple circle presence
-
-⚠️ PURPLE CIRCLE IS NOT A SUCCESS INDICATOR ⚠️
-- **NEVER assume a purple circle/dot means success!**
-- Purple circle = "this is where I clicked" (position marker only)
-- Success = "the page state changed" (new page, color change, dialog, etc.)
-- **If you see purple circle BUT no state change = FAILED CLICK (you missed by a few pixels)**
-- You must explicitly check: "Did anything change?" not "Is there a purple circle?"
-
-🚨🚨🚨 COORDINATE REPETITION = AUTOMATIC FAILURE 🚨🚨🚨
-
-**YOU ARE CURRENTLY STUCK IN A LOOP - BREAK FREE NOW!**
-
-FORBIDDEN PATTERNS (these will cause immediate failure):
-❌ Previous: [813, 392] → Next: [813, 392] ← SAME EXACT COORDINATES
-❌ Previous: [813, 392] → Next: [810, 395] ← TOO SIMILAR (< 10 pixel change)
-❌ Previous: [813, 392] → Next: [820, 392] ← TOO SIMILAR (< 10 pixel change)
-❌ Previous: [813, 392] → Next: [813, 400] ← TOO SIMILAR (< 10 pixel change)
-
-REQUIRED PATTERNS (minimum acceptable variation):
-✅ Previous: [813, 392] → Next: [795, 392] ← GOOD (18 pixel change in X)
-✅ Previous: [813, 392] → Next: [830, 392] ← GOOD (17 pixel change in X)
-✅ Previous: [813, 392] → Next: [813, 410] ← GOOD (18 pixel change in Y)
-✅ Previous: [813, 392] → Next: [830, 410] ← EXCELLENT (change in both)
-
-**MANDATORY VERIFICATION BEFORE OUTPUTTING:**
-Before you output any coordinates, CALCULATE:
-1. X_difference = |New_X - Previous_X|
-2. Y_difference = |New_Y - Previous_Y|
-3. IF X_difference < 15 AND Y_difference < 15 → STOP! Change coordinates more!
-4. ONLY output if X_difference ≥ 15 OR Y_difference ≥ 15
-
-**ESCAPE THE LOOP:**
-- You MUST try coordinates at least 15-25 pixels away in at least ONE direction
-- Use the purple marker to guide you, then ADD OFFSET
-- EVERY retry must use DIFFERENT coordinates (15+ pixels away)
-- Repeating similar coordinates will cause automatic failure
-
-⚠️ STATE CHANGE IS THE ONLY SUCCESS METRIC ⚠️
-- If you don't see any change in the screenshot, your previous action FAILED - try different coordinates
-- Only use terminate when you can SEE in the Observation that the task is complete (state changed to goal state)"""
-            else:
-                # Original structured thoughts prompt
-                system_prompt = """# Tools
-
-You may call one or more functions to assist with the user query.
-
-You are provided with function signatures within <tools></tools> XML tags:
-<tools>
-""" + json.dumps(tools_def) + """
-</tools>
-
-For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
-<tool_call>
-{"name": <function-name>, "arguments": <args-json-object>}
-</tool_call>
-
-# Response Format
-
-For each step, provide your response in this EXACT format:
-
-## Observation:
-Describe the current state based on the screenshot in detail:
-- What elements do you see (buttons, links, text, forms)?
-- What is the current state of the interface?
-- Any visual indicators of previous actions (highlights, changes)?
-- Any content relevant to achieving the task goal.
-
-## Thought:
-- Reflection on previous action (if exists):
-  * Was my previous action correct? What evidence in the screenshot shows this?
-  * If it succeeded, what state change occurred that I can see?
-  * If it failed, what went wrong and what do I see that indicates failure?
-  * If my click missed the target, should I try DIFFERENT coordinates? (Don't repeat the exact same click!)
-- Step-by-step progress assessment:
-  * Which parts of the task have been completed so far?
-  * What remains to be done to complete the task EXACTLY as instructed?
-- Next action analysis:
-  * What is the most logical next action?
-  * If retrying a click, what DIFFERENT coordinates should I use this time?
-  * Why is this action the right choice?
-
-## Action:
-[One clear sentence describing what to do]
-
-<tool_call>
-{"name": <function-name>, "arguments": <args-json-object>}
-</tool_call>
-
-Rules:
-- ALWAYS include all three sections: Observation, Thought, and Action.
-- Be thorough in Observation - describe what you actually see.
-- In Thought, always reflect on the previous action's outcome before planning the next one.
-- Only use terminate when you can SEE in the Observation that the task is complete."""
-        else:
-            system_prompt = """# Tools
-
-You may call one or more functions to assist with the user query.
+WRONG EXAMPLE (DO NOT DO THIS):
+Action": "parameters" "description" "name_for_human" "computer_use" ...gibberish...
 
 You are provided with function signatures within <tools></tools> XML tags:
 <tools>
@@ -507,7 +253,9 @@ Rules:
 - Output exactly in the order: Action, <tool_call>.
 - Be brief: one sentence for Action.
 - Do not output anything else outside those parts.
-- If finishing, use action=terminate in the tool call."""
+- If finishing, use action=terminate in the tool call.
+"""
+
 
         instruction_prompt = f"""
 Please generate the next move according to the UI screenshot, instruction and previous actions.
@@ -1148,12 +896,8 @@ Based on your previous attempts shown above and the current screenshot, generate
         return ""
 
     def reset(self, _logger=None):
-        global logger
-        logger = (
-            _logger if _logger is not None
-            else logging.getLogger("desktopenv.qwen3vl_agent")
-        )
-
+        # Legacy parameter support - no longer needed with module-level logger
+        # Kept for backwards compatibility
         self.thoughts = []
         self.action_descriptions = (
             [] if hasattr(self, "action_descriptions") else []

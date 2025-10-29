@@ -12,23 +12,26 @@ from typing import Dict, List, Any
 class EpisodeMeter:
     """Tracks metrics for a single episode."""
 
-    def __init__(self, task_id: str, log_dir: str = "logs"):
+    def __init__(self, task_id: str, log_dir: str = "logs", episode_num: int = 0):
         """
         Initialize episode meter.
 
         Args:
             task_id: The task being executed
-            log_dir: Directory to save logs
+            log_dir: Directory to save logs (will create episodes/ subdirectory)
+            episode_num: Episode number for this task
         """
         self.task_id = task_id
-        self.log_dir = log_dir
+        self.episode_num = episode_num
+        # Store episodes in a dedicated subdirectory
+        self.log_dir = os.path.join(log_dir, "episodes")
         self.steps: List[Dict] = []
         self.total_reward = 0.0
         self.episode_start = datetime.now()
         self.success = False
 
-        # Create log directory
-        os.makedirs(log_dir, exist_ok=True)
+        # Create episode log directory
+        os.makedirs(self.log_dir, exist_ok=True)
 
     def log_step(self, step_num: int, action: Dict, obs: Dict):
         """
@@ -91,19 +94,19 @@ class EpisodeMeter:
 
     def _save_log(self, result: Dict):
         """Save detailed episode log to file."""
-        timestamp = self.episode_start.strftime("%Y%m%d_%H%M%S")
-        log_filename = f"{self.task_id}_{timestamp}.json"
+        timestamp = self.episode_start.strftime("%Y%m%d_%H%M%S_%f")
+        # Include episode number in filename for easy identification
+        log_filename = f"{self.task_id}_ep{self.episode_num:03d}_{timestamp}.json"
         log_path = os.path.join(self.log_dir, log_filename)
 
         log_data = {
+            "episode": self.episode_num,
             "result": result,
             "steps": self.steps,
         }
 
         with open(log_path, "w") as f:
             json.dump(log_data, f, indent=2)
-
-        print(f"Episode log saved to: {log_path}")
 
 
 def compute_metrics(results: List[Dict]) -> Dict[str, Any]:

@@ -1,12 +1,13 @@
 seed: 0
 
-headless: false
+headless: true
 
 # Agent type: "qwen3vl" or "uitars"
 agent_type: "qwen3vl"
 
 # OpenRouter models
-model: "qwen/qwen3-vl-8b-instruct"
+#model: "qwen/qwen3-vl-8b-instruct"
+model: "qwen/qwen3-vl-235b-a22b-instruct"
 # Other available OpenRouter models:
 #   - "qwen/qwen3-vl-8b-instruct"
 #   - "qwen/qwen3-vl-30b-a3b-thinking"
@@ -23,7 +24,7 @@ model: "qwen/qwen3-vl-8b-instruct"
 
 
 # # of history steps to keep in context w screenshot
-history_n: 4
+history_n: 0
 
 # Coordinate type: "relative" (0-999 grid) or "absolute" (pixel coordinates)
 # note: default is relative in original repo
@@ -31,7 +32,7 @@ coordinate_type: "relative"
 
 # structured thoughts: observation -> thought -> action format
 # forces model to think step-by-step with explicit reasoning
-enable_structured_thoughts: true
+enable_structured_thoughts: false
 
 # explicit reflection: use more directive prompt to force failure detection
 # requires enable_structured_thoughts: true to take effect
@@ -54,38 +55,38 @@ max_steps: 30
 
 tasks:
   # Run only click-link task
-  - "click-link"
+  #- "click-link"
 
-  # Other tasks (commented out)
-  # - "click-button"
-  # - "click-checkboxes"
-  # - "click-test"
-  # - "click-widget"
-  # - "click-dialog"
-  # - "click-option"
-  # - "click-shades"
-  # - "click-shape"
-  # - "click-tab"
-  # - "click-menu"
-  # - "enter-text"
-  # - "enter-password"
-  # - "enter-text-dynamic"
-  # - "enter-time"
-  # - "login-user"
-  # - "navigate-tree"
-  # - "search-engine"
-  # - "choose-date"
-  # - "choose-list"
-  # - "focus-text"
-  # - "focus-text-2"
-  # - "copy-paste"
-  # - "count-shape"
-  # - "identify-shape"
+  # # Other tasks (commented out)
+  - "click-button"
+  - "click-checkboxes"
+  - "click-test"
+  - "click-widget"
+  - "click-dialog"
+  - "click-option"
+  - "click-shades"
+  - "click-shape"
+  - "click-tab"
+  - "click-menu"
+  - "enter-text"
+  - "enter-password"
+  - "enter-text-dynamic"
+  - "enter-time"
+  - "login-user"
+  - "navigate-tree"
+  - "search-engine"
+  - "choose-date"
+  - "choose-list"
+  - "focus-text"
+  - "focus-text-2"
+  - "copy-paste"
+  - "count-shape"
+  - "identify-shape"
 
 log_dir: "logs"
 
 # Visual indicators: show a circle where the agent clicks
-visual_indicators: true
+visual_indicators: false
 
 # Model parameters
 max_tokens: 8192  # Increased for thinking model to have more room for reasoning

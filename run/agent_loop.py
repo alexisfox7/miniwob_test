@@ -25,11 +25,18 @@ from envs.miniwob_executor import parse_pyautogui_to_env
 from eval.metrics import EpisodeMeter, compute_metrics
 
 
+# Configure logging with better formatting
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format='%(asctime)s | %(levelname)-8s | %(name)s | %(message)s',
+    datefmt='%H:%M:%S'
 )
 logger = logging.getLogger(__name__)
+
+# Set library loggers to WARNING to reduce noise
+logging.getLogger('PIL').setLevel(logging.WARNING)
+logging.getLogger('urllib3').setLevel(logging.WARNING)
+logging.getLogger('dashscope').setLevel(logging.WARNING)
 
 
 def load_config(config_path: str) -> Dict:
@@ -51,7 +58,7 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
     Returns:
         Dictionary with episode results
     """
-    logger.info(f"Starting episode {episode_num} for task: {task_id}")
+    logger.info(f"Starting episode {episode_num + 1} for task: {task_id}")
 
     # init env
     env = MiniWoBWrapper(
@@ -103,7 +110,8 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
 
     # main loop
     while not done and step < max_steps:
-        logger.info(f"\n--- Step {step + 1}/{max_steps} ---")
+        logger.info(f"Step {step + 1}/{max_steps}")
+        logger.debug(f"{'='*50}")
 
         # get prediction
         screenshot = obs["screenshot"]
@@ -120,10 +128,10 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
                 "screen_height": actual_height
             }
             response, pyauto = agent.predict(instruction, obs_dict)
-            logger.info(f"PyAutoGUI actions: {pyauto}")
-            logger.info(f"Using screen dimensions: {actual_width}x{actual_height}")
+            logger.debug(f"Generated actions: {pyauto}")
+            logger.debug(f"Screen dimensions: {actual_width}x{actual_height}")
         except Exception as e:
-            logger.error(f"Error getting agent prediction: {e}")
+            logger.error(f"Error getting agent prediction: {e}", exc_info=True)
             break
 
         # parse actions
@@ -139,10 +147,13 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
 
         # execute actions
         for action in env_actions:
-            logger.info(f"Executing action: {action}")
+            action_type = action.get("type", "unknown")
+            logger.info(f"  Action: {action_type} {action}")
 
             obs = env.step(action)
-            logger.info(f"After action reward: {obs.get('reward', 0.0)}, done: {obs.get('done', False)}")
+            reward = obs.get('reward', 0.0)
+            done = obs.get('done', False)
+            logger.info(f"  Result: reward={reward:.2f}, done={done}")
 
             meter.log_step(step, action, obs)
             step += 1
@@ -150,12 +161,13 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
             # check done
             if action.get("type") == "terminate" or obs["done"]:
                 done = True
-                logger.info(f"Episode ended. Done: {obs['done']}, Reward: {obs.get('reward', 0.0)}")
+                success = "SUCCESS" if reward > 0 else "FAILURE"
+                logger.info(f"Episode ended: {success} (reward={reward:.2f})")
                 break
 
             # check max steps
             if step >= max_steps:
-                logger.info(f"Reached max steps ({max_steps})")
+                logger.warning(f"Reached max steps ({max_steps}) without completion")
                 done = True
                 break
 
@@ -165,12 +177,11 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
     # finish metrics
     result = meter.finish()
 
-    logger.info(f"\nEpisode completed:")
-    logger.info(f"  Task: {task_id}")
-    logger.info(f"  Success: {result['success']}")
-    logger.info(f"  Steps: {result['steps']}")
-    logger.info(f"  Total Reward: {result['total_reward']}")
-    logger.info(f"  Duration: {result['duration_seconds']:.2f}s")
+    # Log episode summary
+    status_icon = "✓" if result['success'] else "✗"
+    logger.info(f"{status_icon} Episode completed: {result['steps']} steps, "
+                f"reward={result['total_reward']:.2f}, "
+                f"duration={result['duration_seconds']:.1f}s")
 
     return result
 
@@ -211,8 +222,8 @@ def main():
     all_results = []
     for task_id in tasks:
         logger.info(f"\n{'='*60}")
-        logger.info(f"Running task: {task_id}")
-        logger.info(f"{'='*60}\n")
+        logger.info(f"Task: {task_id}")
+        logger.info(f"{'='*60}")
 
         task_results = []
         for episode_num in range(args.num_episodes):
@@ -221,28 +232,27 @@ def main():
                 task_results.append(result)
                 all_results.append(result)
             except Exception as e:
-                logger.error(f"Error running episode {episode_num} for task {task_id}: {e}")
-                import traceback
-                traceback.print_exc()
+                logger.error(f"Error in episode {episode_num + 1}: {e}", exc_info=True)
 
         # compute task metrics
         if task_results:
             metrics = compute_metrics(task_results)
-            logger.info(f"\nTask {task_id} metrics:")
-            logger.info(f"  Episodes: {metrics['num_episodes']}")
-            logger.info(f"  Success rate: {metrics['success_rate']:.2%}")
-            logger.info(f"  Avg steps: {metrics['avg_steps']:.1f}")
-            logger.info(f"  Avg reward: {metrics['avg_reward']:.3f}")
+            logger.info(f"\n📊 Task Summary: {task_id}")
+            logger.info(f"  Episodes:     {metrics['num_episodes']}")
+            logger.info(f"  Success rate: {metrics['success_rate']:.1%}")
+            logger.info(f"  Avg steps:    {metrics['avg_steps']:.1f}")
+            logger.info(f"  Avg reward:   {metrics['avg_reward']:.3f}")
 
     # compute overall metrics
     if all_results:
         overall_metrics = compute_metrics(all_results)
         logger.info(f"\n{'='*60}")
-        logger.info(f"Overall metrics:")
+        logger.info(f"📈 OVERALL RESULTS")
+        logger.info(f"{'='*60}")
         logger.info(f"  Total episodes: {overall_metrics['num_episodes']}")
-        logger.info(f"  Success rate: {overall_metrics['success_rate']:.2%}")
-        logger.info(f"  Avg steps: {overall_metrics['avg_steps']:.1f}")
-        logger.info(f"  Avg reward: {overall_metrics['avg_reward']:.3f}")
+        logger.info(f"  Success rate:   {overall_metrics['success_rate']:.1%}")
+        logger.info(f"  Avg steps:      {overall_metrics['avg_steps']:.1f}")
+        logger.info(f"  Avg reward:     {overall_metrics['avg_reward']:.3f}")
         logger.info(f"{'='*60}\n")
 
         # save summary
@@ -255,7 +265,7 @@ def main():
                 "metrics": overall_metrics,
                 "results": all_results,
             }, f, indent=2)
-        logger.info(f"Summary saved to: {summary_path}")
+        logger.info(f"💾 Summary saved: {summary_path}")
 
 
 if __name__ == "__main__":
