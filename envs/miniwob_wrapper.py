@@ -386,7 +386,7 @@ class MiniWoBWrapper:
                     miniwob_key = key_name
 
                 # Get the allowed keys list from the environment config
-                allowed_keys = self.env.instance.action_space_config.allowed_keys
+                allowed_keys = self.env.action_space_config.allowed_keys
 
                 # Find the index of the key in the allowed keys list
                 try:

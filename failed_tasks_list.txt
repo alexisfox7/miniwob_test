@@ -7,8 +7,8 @@ login-user-popup
 scroll-text
 scroll-text-2
 click-scroll-list
-use-autocomplete
-use-spinner
+#use-autocomplete
+#use-spinner
 email-inbox-forward
 email-inbox-forward-nl
 email-inbox-forward-nl-turk
