@@ -129,6 +129,14 @@ class Qwen3VLAgent:
         if not self.disable_history:
             self.screenshots.append(processed_image)
 
+        # Save screenshot to debug directory for inspection
+        debug_dir = "debug_screenshots"
+        os.makedirs(debug_dir, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        screenshot_path = os.path.join(debug_dir, f"step_{self.step_counter:03d}_{timestamp}.png")
+        processed_img.save(screenshot_path)
+        logger.debug(f"Saved screenshot to {screenshot_path}")
+
         # Use step_counter instead of len(self.actions) so it works with disable_history
         current_step = self.step_counter
         history_start_idx = max(0, current_step - self.history_n)
@@ -173,12 +181,12 @@ class Qwen3VLAgent:
 * `type`: Type a string of text on the keyboard.
 * `mouse_move`: Move the cursor to a specified (x, y) pixel coordinate on the screen.
 * `left_click`: Click the left mouse button at a specified (x, y) pixel coordinate on the screen.
-* `left_click_drag`: Click and drag the cursor to a specified (x, y) pixel coordinate on the screen.
+* `left_click_drag`: Click and drag the cursor to a specified (x, y) pixel coordinate on the screen. Use this for dragging items, selecting text, or moving sliders. For scrolling content, use `scroll` instead.
 * `right_click`: Click the right mouse button at a specified (x, y) pixel coordinate on the screen.
 * `middle_click`: Click the middle mouse button at a specified (x, y) pixel coordinate on the screen.
 * `double_click`: Double-click the left mouse button at a specified (x, y) pixel coordinate on the screen.
 * `triple_click`: Triple-click the left mouse button at a specified (x, y) pixel coordinate on the screen (simulated as double-click since it's the closest action).
-* `scroll`: Performs a scroll of the mouse scroll wheel.
+* `scroll`: Scroll content using the mouse wheel. IMPORTANT: Use negative pixels (e.g., -10) to scroll DOWN/forward, positive pixels (e.g., 10) to scroll UP/backward. First use mouse_move to position over the scrollable area, then use scroll. This is the PREFERRED method for scrolling text areas, lists, and pages.
 * `hscroll`: Performs a horizontal scroll (mapped to regular scroll).
 * `wait`: Wait specified seconds for the change to happen.
 * `terminate`: Terminate the current task and report its completion status.
@@ -217,10 +225,68 @@ class Qwen3VLAgent:
             }
         }
 
-        # Build simple system prompt
-        system_prompt = """# Tools
+        # Build system prompt based on structured thoughts setting
+        if self.enable_structured_thoughts:
+            # Structured prompt with Observation -> Thought -> Action format
+            system_prompt = """# Tools
 
-You may call one or more functions to assist with the user query. 
+You may call one or more functions to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+""" + json.dumps(tools_def) + """
+</tools>
+
+For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+
+# Response Format
+
+For each step, provide your response in this EXACT format:
+
+## Observation:
+Describe the current state based on the screenshot in detail:
+- What elements do you see (buttons, links, text, forms)?
+- What is the current state of the interface?
+- Any visual indicators of previous actions (highlights, changes)?
+- Has the page state changed from the previous screenshot?
+- Any content relevant to achieving the task goal.
+
+## Thought:
+Analyze the situation and plan your next action:
+- If this is not the first step, reflect on the previous action:
+  * What action did I take last?
+  * Did it succeed? What evidence in the screenshot shows this?
+  * If it failed, what went wrong and why?
+- Progress assessment:
+  * Which parts of the task have been completed?
+  * What remains to be done to complete the task exactly as instructed?
+- Next action planning:
+  * What is the most logical next action?
+  * Why is this the right choice?
+  * What specific coordinates or text should I use?
+
+## Action:
+[One clear sentence describing what to do]
+
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>
+
+IMPORTANT RULES:
+- ALWAYS include all three sections: Observation, Thought, and Action
+- Be thorough in Observation - describe what you actually see
+- In Thought, reflect on previous actions before planning the next one
+- Only use terminate when you can clearly see the task is complete
+- If a previous action failed (no change in screenshot), try different coordinates
+"""
+        else:
+            # Simple prompt (default)
+            system_prompt = """# Tools
+
+You may call one or more functions to assist with the user query.
 
 Your response must ONLY contain: Action text + <tool_call> block
 

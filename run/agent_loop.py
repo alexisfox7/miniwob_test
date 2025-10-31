@@ -9,7 +9,7 @@ import os
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Dict
+from typing import Dict, List
 
 import yaml
 from dotenv import load_dotenv
@@ -44,6 +44,28 @@ def load_config(config_path: str) -> Dict:
     with open(config_path, 'r') as f:
         config = yaml.safe_load(f)
     return config
+
+
+def load_tasks_from_envlist(envlist_path: str) -> List[str]:
+    """
+    Load task list from envlist.txt file.
+
+    Args:
+        envlist_path: Path to envlist.txt file
+
+    Returns:
+        List of task IDs (without miniwob/ prefix, as expected by MiniWoBWrapper)
+    """
+    tasks = []
+    with open(envlist_path, 'r') as f:
+        for line in f:
+            task = line.strip()
+            if task and not task.startswith('#'):  # Skip empty lines and comments
+                # Remove miniwob/ prefix if present (envlist.txt has plain names)
+                if task.startswith('miniwob/'):
+                    task = task[8:]  # Remove 'miniwob/' prefix
+                tasks.append(task)
+    return tasks
 
 
 def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
@@ -98,7 +120,11 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
         agent.reset(logger)
 
     # init metrics
-    meter = EpisodeMeter(task_id, log_dir=cfg.get("log_dir", "logs"))
+    meter = EpisodeMeter(
+        task_id,
+        log_dir=cfg.get("log_dir", "logs"),
+        episode_num=episode_num
+    )
 
     # reset env
     obs = env.reset()
@@ -207,22 +233,116 @@ def main():
         default=1,
         help="Number of episodes to run per task"
     )
+    parser.add_argument(
+        "--envlist",
+        type=str,
+        default="envlist.txt",
+        help="Path to envlist.txt file containing task names (default: envlist.txt)"
+    )
+    parser.add_argument(
+        "--use-envlist",
+        action="store_true",
+        help="Load tasks from envlist.txt instead of config file"
+    )
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="Run browser in headless mode (overrides config)"
+    )
+    parser.add_argument(
+        "--headed",
+        action="store_true",
+        help="Run browser in headed mode (overrides config)"
+    )
     args = parser.parse_args()
 
     # load config
     cfg = load_config(args.config)
 
+    # Override headless setting if specified via command line
+    if args.headless:
+        cfg["headless"] = True
+    elif args.headed:
+        cfg["headless"] = False
+
     # get tasks
     if args.task:
+        # Single task specified via command line
         tasks = [args.task]
+    elif args.use_envlist:
+        # Load tasks from envlist.txt
+        logger.info(f"Loading tasks from {args.envlist}")
+        tasks = load_tasks_from_envlist(args.envlist)
+        logger.info(f"Loaded {len(tasks)} tasks from envlist")
     else:
-        tasks = cfg.get("tasks", ["click-button-v1"])
+        # Load tasks from config file
+        tasks = cfg.get("tasks", ["miniwob/click-button-v1"])
+
+    # Setup evaluation directory and create initial report file
+    evaluations_dir = os.path.join(cfg.get("log_dir", "logs"), "evaluations")
+    os.makedirs(evaluations_dir, exist_ok=True)
+
+    # Create timestamped filename at start
+    eval_start_time = datetime.now()
+    timestamp = eval_start_time.strftime('%Y%m%d_%H%M%S')
+    summary_path = os.path.join(evaluations_dir, f"eval_{timestamp}.json")
+
+    # Helper function to save evaluation report
+    def save_evaluation_report(all_results, tasks, is_final=False):
+        """Save or update the evaluation report with current results."""
+        overall_metrics = compute_metrics(all_results) if all_results else {}
+
+        # Build structured multi-task evaluation report
+        tasks_summary = []
+        for tid in tasks:
+            task_results = [r for r in all_results if r.get("task_id") == tid]
+            if task_results:
+                task_metrics = compute_metrics(task_results)
+                # Add miniwob/ prefix for the report if not present
+                task_name = tid if tid.startswith('miniwob/') else f'miniwob/{tid}'
+                task_summary = {
+                    "task": task_name,
+                    "episodes": [
+                        {
+                            "episode": i,
+                            "return": r.get("total_reward", 0.0),
+                            "length": r.get("steps", 0),
+                            "success": r.get("success", False),
+                        }
+                        for i, r in enumerate(task_results)
+                    ],
+                    "total_episodes": task_metrics["num_episodes"],
+                    "success_count": task_metrics["num_successes"],
+                    "avg_return": task_metrics["avg_reward"],
+                    "avg_length": task_metrics["avg_steps"],
+                    "success_rate": task_metrics["success_rate"],
+                }
+                tasks_summary.append(task_summary)
+
+        evaluation_report = {
+            "timestamp": timestamp,
+            "model": cfg.get("model", "unknown"),
+            "episodes_per_task": args.num_episodes,
+            "max_steps": cfg.get("max_steps", 30),
+            "total_tasks": len(tasks),
+            "completed_tasks": len(tasks_summary),
+            "tasks": tasks_summary,
+            "overall_metrics": overall_metrics,
+            "status": "complete" if is_final else "in_progress",
+        }
+
+        with open(summary_path, "w") as f:
+            json.dump(evaluation_report, f, indent=2)
+
+        return evaluation_report
 
     # run episodes
     all_results = []
+    completed_tasks = 0
+
     for task_id in tasks:
         logger.info(f"\n{'='*60}")
-        logger.info(f"Task: {task_id}")
+        logger.info(f"Task: {task_id} ({completed_tasks + 1}/{len(tasks)})")
         logger.info(f"{'='*60}")
 
         task_results = []
@@ -243,7 +363,12 @@ def main():
             logger.info(f"  Avg steps:    {metrics['avg_steps']:.1f}")
             logger.info(f"  Avg reward:   {metrics['avg_reward']:.3f}")
 
-    # compute overall metrics
+            # Save incremental evaluation report after each task
+            completed_tasks += 1
+            save_evaluation_report(all_results, tasks, is_final=False)
+            logger.info(f"💾 Progress saved: {completed_tasks}/{len(tasks)} tasks completed")
+
+    # compute overall metrics and save final report
     if all_results:
         overall_metrics = compute_metrics(all_results)
         logger.info(f"\n{'='*60}")
@@ -255,17 +380,9 @@ def main():
         logger.info(f"  Avg reward:     {overall_metrics['avg_reward']:.3f}")
         logger.info(f"{'='*60}\n")
 
-        # save summary
-        summary_path = os.path.join(
-            cfg.get("log_dir", "logs"),
-            f"summary_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
-        )
-        with open(summary_path, "w") as f:
-            json.dump({
-                "metrics": overall_metrics,
-                "results": all_results,
-            }, f, indent=2)
-        logger.info(f"💾 Summary saved: {summary_path}")
+        # Save final evaluation report (marked as complete)
+        save_evaluation_report(all_results, tasks, is_final=True)
+        logger.info(f"✅ Final evaluation report saved: {summary_path}")
 
 
 if __name__ == "__main__":

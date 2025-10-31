@@ -1,0 +1,201 @@
+New Logging Directory Structure Example
+==========================================
+
+After running multi-task evaluation with 3 tasks, 2 episodes each:
+
+logs/
+├── episodes/                                                      # Episode-level logs (detailed)
+│   ├── miniwob_click-button-v1_ep000_20251028_143022_123456.json     # Episode 0, task 1
+│   ├── miniwob_click-button-v1_ep001_20251028_143025_234567.json     # Episode 1, task 1
+│   ├── miniwob_ascending-numbers-v1_ep000_20251028_143028_345678.json # Episode 0, task 2
+│   ├── miniwob_ascending-numbers-v1_ep001_20251028_143031_456789.json # Episode 1, task 2
+│   ├── miniwob_book-flight-v1_ep000_20251028_143034_567890.json      # Episode 0, task 3
+│   └── miniwob_book-flight-v1_ep001_20251028_143037_678901.json      # Episode 1, task 3
+│
+└── evaluations/                                                   # Evaluation-level logs (summaries)
+    └── eval_20251028_143040.json                                     # Multi-task evaluation summary
+
+Total: 6 episode files + 1 evaluation file
+
+
+================================================================================
+Sample Episode Log (logs/episodes/miniwob_click-button-v1_ep000_*.json)
+================================================================================
+
+{
+  "episode": 0,                          # Episode number for this task
+  "result": {
+    "task_id": "miniwob/click-button-v1",
+    "steps": 2,
+    "total_reward": 1.0,
+    "success": true,
+    "duration_seconds": 3.5,
+    "timestamp": "2025-10-28T14:30:22.123456"
+  },
+  "steps": [                             # Step-by-step detailed actions
+    {
+      "step": 0,
+      "action": {
+        "type": "left_click",
+        "coordinate": [500, 300]
+      },
+      "reward": 0.0,
+      "done": false,
+      "info": {}
+    },
+    {
+      "step": 1,
+      "action": {
+        "type": "left_click",
+        "coordinate": [520, 310]
+      },
+      "reward": 1.0,
+      "done": true,
+      "info": {"success": true}
+    }
+  ]
+}
+
+
+================================================================================
+Sample Evaluation Report (logs/evaluations/eval_20251028_143040.json)
+================================================================================
+
+{
+  "timestamp": "20251028_143040",        # When the evaluation was run
+  "model": "qwen/qwen3-vl-8b-instruct",  # Model configuration
+  "episodes_per_task": 2,                # Number of episodes per task
+  "max_steps": 20,                       # Max steps allowed
+  "total_tasks": 3,                      # Total number of tasks evaluated
+
+  "tasks": [                             # Per-task summaries
+    {
+      "task": "miniwob/click-button-v1",
+      "episodes": [                      # Brief summary of each episode
+        {
+          "episode": 0,
+          "return": 1.0,
+          "length": 2,
+          "success": true
+        },
+        {
+          "episode": 1,
+          "return": 1.0,
+          "length": 3,
+          "success": true
+        }
+      ],
+      "total_episodes": 2,
+      "success_count": 2,
+      "avg_return": 1.0,
+      "avg_length": 2.5,
+      "success_rate": 1.0                # 100% success rate
+    },
+    {
+      "task": "miniwob/ascending-numbers-v1",
+      "episodes": [
+        {
+          "episode": 0,
+          "return": -1.0,
+          "length": 7,
+          "success": false
+        },
+        {
+          "episode": 1,
+          "return": -1.0,
+          "length": 8,
+          "success": false
+        }
+      ],
+      "total_episodes": 2,
+      "success_count": 0,
+      "avg_return": -1.0,
+      "avg_length": 7.5,
+      "success_rate": 0.0                # 0% success rate
+    },
+    {
+      "task": "miniwob/book-flight-v1",
+      "episodes": [
+        {
+          "episode": 0,
+          "return": 0.0,
+          "length": 20,
+          "success": false
+        },
+        {
+          "episode": 1,
+          "return": 1.0,
+          "length": 15,
+          "success": true
+        }
+      ],
+      "total_episodes": 2,
+      "success_count": 1,
+      "avg_return": 0.5,
+      "avg_length": 17.5,
+      "success_rate": 0.5                # 50% success rate
+    }
+  ],
+
+  "overall_metrics": {                   # Aggregated metrics across all tasks
+    "num_episodes": 6,                   # 3 tasks × 2 episodes
+    "success_rate": 0.5,                 # 50% overall (3/6 successful)
+    "avg_steps": 9.17,
+    "avg_reward": 0.17,
+    "num_successes": 3,
+    "num_failures": 3
+  }
+}
+
+
+================================================================================
+Comparison: Old vs New Structure
+================================================================================
+
+OLD STRUCTURE (all in logs/):
+-------------------------------
+logs/miniwob_click-button-v1_20251028_143022.json       (episode details + summary mixed)
+logs/miniwob_click-button-v1_20251028_143025.json       (episode details + summary mixed)
+logs/miniwob_ascending-numbers-v1_20251028_143028.json  (episode details + summary mixed)
+logs/summary_20251028_143040.json                       (basic summary, not structured)
+→ Hard to find specific episodes
+→ Summary doesn't match your required format
+→ All files mixed together
+
+
+NEW STRUCTURE (separated):
+--------------------------
+logs/episodes/miniwob_click-button-v1_ep000_20251028_143022_*.json     (detailed episode)
+logs/episodes/miniwob_click-button-v1_ep001_20251028_143025_*.json     (detailed episode)
+logs/episodes/miniwob_ascending-numbers-v1_ep000_20251028_143028_*.json (detailed episode)
+logs/evaluations/eval_20251028_143040.json                              (structured summary)
+→ Easy to find episodes by task and episode number
+→ Evaluation report matches your exact format
+→ Clear separation: details vs summaries
+
+
+================================================================================
+Workflow Example: Analyzing a 128-task evaluation
+================================================================================
+
+1. Run evaluation:
+   $ python -m run.agent_loop --config configs/all_tasks.yaml --num-episodes 5
+
+2. Results created:
+   logs/episodes/          → 640 detailed episode logs (128 tasks × 5 episodes)
+   logs/evaluations/       → 1 evaluation report with all 128 tasks
+
+3. Quick analysis:
+   # View overall success rate
+   $ jq '.overall_metrics.success_rate' logs/evaluations/eval_*.json
+
+   # Find hardest tasks (lowest success rate)
+   $ jq -r '.tasks | sort_by(.success_rate) | .[:10] | .[] |
+     "\(.success_rate * 100 | floor)% - \(.task)"' logs/evaluations/eval_*.json
+
+   # Debug a specific failed episode
+   $ cat logs/episodes/miniwob_ascending-numbers-v1_ep003_*.json | jq '.steps'
+
+4. Share results:
+   # Evaluation report is ready to share (matches your format)
+   $ cat logs/evaluations/eval_20251028_143040.json

@@ -24,7 +24,7 @@ model: "qwen/qwen3-vl-235b-a22b-instruct"
 
 
 # # of history steps to keep in context w screenshot
-history_n: 0
+history_n: 2
 
 # Coordinate type: "relative" (0-999 grid) or "absolute" (pixel coordinates)
 # note: default is relative in original repo
@@ -32,7 +32,7 @@ coordinate_type: "relative"
 
 # structured thoughts: observation -> thought -> action format
 # forces model to think step-by-step with explicit reasoning
-enable_structured_thoughts: false
+enable_structured_thoughts: true
 
 # explicit reflection: use more directive prompt to force failure detection
 # requires enable_structured_thoughts: true to take effect
@@ -43,12 +43,12 @@ enable_explicit_reflection: false
 # this makes prompts shorter and forces model to rely on text conversation
 # set to false to include all screenshots in history
 # IMPORTANT: Set to false so agent can see purple markers showing where it clicked
-skip_historical_screenshots: false
+skip_historical_screenshots: true
 
 # EXPERIMENT: disable history completely - each step is fresh
 # This tests if deterministic coordinates are caused by history
 # Set to true to make each step independent (no history passed to model)
-disable_history: true
+disable_history: false
 
 # max steps per episode
 max_steps: 30
