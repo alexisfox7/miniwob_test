@@ -2,13 +2,12 @@ seed: 0
 
 headless: true
 
-# Agent type: "qwen3vl" or "uitars"
+# "qwen3vl" or "uitars" (deprecated)
 agent_type: "qwen3vl"
 
 # OpenRouter models
 #model: "qwen/qwen3-vl-8b-instruct"
 model: "qwen/qwen3-vl-235b-a22b-instruct"
-# Other available OpenRouter models:
 #   - "qwen/qwen3-vl-8b-instruct"
 #   - "qwen/qwen3-vl-30b-a3b-thinking"
 #   - "qwen/qwen3-vl-30b-a3b-instruct"
@@ -18,32 +17,32 @@ model: "qwen/qwen3-vl-235b-a22b-instruct"
 #   - "openai/gpt-4-vision-preview"
 #   - "google/gemini-2.5-flash"
 
-# vLLM server model (commented out - using OpenRouter)
-# Note: Model name must match EXACTLY what vLLM is serving
-# model: "Qwen/Qwen3-VL-30B-A3B-Instruct"  # DCC self-hosted (adjust if different)
+# vLLM server model 
+# model: "Qwen/Qwen3-VL-30B-A3B-Instruct" # case - sensitive
 
 
-# # of history steps to keep in context w screenshot
-history_n: 2
+# num of history steps to keep in context w screenshot
+history_n: 3
 
-# Coordinate type: "relative" (0-999 grid) or "absolute" (pixel coordinates)
-# note: default is relative in original repo
+# coordinate type: "relative" (0-999 grid) or "absolute" (pixel coordinates)
+# note: default is relative in original repo, dont change.
 coordinate_type: "relative"
 
 # structured thoughts: observation -> thought -> action format
-# forces model to think step-by-step with explicit reasoning
+# improves performance & helps interpret result
 enable_structured_thoughts: true
 
+# DEPRECATED
 # explicit reflection: use more directive prompt to force failure detection
 # requires enable_structured_thoughts: true to take effect
 # set to false to revert to original prompt
-enable_explicit_reflection: false
+#enable_explicit_reflection: false
 
 # skip historical screenshots: only show current screenshot, not history
 # this makes prompts shorter and forces model to rely on text conversation
 # set to false to include all screenshots in history
 # IMPORTANT: Set to false so agent can see purple markers showing where it clicked
-skip_historical_screenshots: true
+skip_historical_screenshots: false
 
 # EXPERIMENT: disable history completely - each step is fresh
 # This tests if deterministic coordinates are caused by history
@@ -54,10 +53,7 @@ disable_history: false
 max_steps: 30
 
 tasks:
-  # Run only click-link task
   #- "click-link"
-
-  # # Other tasks (commented out)
   - "click-button"
   - "click-checkboxes"
   - "click-test"
@@ -85,10 +81,10 @@ tasks:
 
 log_dir: "debug/logs"
 
-# Visual indicators: show a circle where the agent clicks
+# shows a purple circle where the agent clicks (agent sees it too)
 visual_indicators: false
 
 # Model parameters
-max_tokens: 8192  # Increased for thinking model to have more room for reasoning
+max_tokens: 8192  
 top_p: 0.9
-temperature: 0.0  # Low temperature for more deterministic output  
+temperature: 0.0  # doesnt seem to have affect. api issue?

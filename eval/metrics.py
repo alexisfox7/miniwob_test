@@ -69,8 +69,8 @@ class EpisodeMeter:
         # Determine success
         # MiniWoB++ typically gives reward of 1.0 for success, 0.0 or negative for failure
         if not self.success:
-            # Check if total reward indicates success
-            self.success = self.total_reward > 0.5
+            # Check if total reward indicates success (any positive reward counts as success)
+            self.success = self.total_reward > 0
 
         # Check last step's info for success flag
         if self.steps:

@@ -145,15 +145,11 @@ class Qwen3VLAgent:
         if self.disable_history:
             previous_actions_str = "None"
         else:
-            # get previous actions text with coordinates
+            # get previous actions text (now includes PyAutoGUI commands)
             previous_actions = []
             for i in range(history_start_idx, current_step):
                 if i < len(self.actions):
                     action_desc = self.actions[i]
-                    # Add coordinates if available
-                    if i < len(self.action_coordinates) and self.action_coordinates[i]:
-                        coords = self.action_coordinates[i]
-                        action_desc = f"{action_desc} at coordinates {coords}"
                     previous_actions.append(f"Step {i+1}: {action_desc}")
             previous_actions_str = (
                 "\n".join(previous_actions) if previous_actions else "None"
@@ -177,7 +173,7 @@ class Qwen3VLAgent:
         description_prompt = "\n".join(description_prompt_lines)
 
         action_description_prompt = """
-* `key`: Performs key down presses on the arguments passed in order, then performs key releases in reverse order.
+* `key`: Press keyboard keys like 'enter', 'backspace', 'delete', 'tab', 'escape', arrow keys ('up', 'down', 'left', 'right'), etc. Use this to delete text, press Enter, navigate, or use special keys. Examples: {"action": "key", "keys": ["backspace"]} or {"action": "key", "keys": ["enter"]}.
 * `type`: Type a string of text on the keyboard.
 * `mouse_move`: Move the cursor to a specified (x, y) pixel coordinate on the screen.
 * `left_click`: Click the left mouse button at a specified (x, y) pixel coordinate on the screen.
@@ -281,6 +277,7 @@ IMPORTANT RULES:
 - In Thought, reflect on previous actions before planning the next one
 - Only use terminate when you can clearly see the task is complete
 - If a previous action failed (no change in screenshot), try different coordinates
+- BEFORE typing text: ALWAYS click the text field/input box first to focus it, then type
 """
         else:
             # Simple prompt (default)
@@ -320,6 +317,7 @@ Rules:
 - Be brief: one sentence for Action.
 - Do not output anything else outside those parts.
 - If finishing, use action=terminate in the tool call.
+- BEFORE typing text: ALWAYS click the text field/input box first to focus it, then type
 """
 
 
@@ -573,9 +571,10 @@ Based on your previous attempts shown above and the current screenshot, generate
 
         # DISABLE_HISTORY: Skip storing actions/coordinates if history is disabled
         if not self.disable_history:
-            # Use ORIGINAL coordinates (0-999 range) for tracking, not converted pixel coords
-            # This ensures the model sees coordinates in the same space it outputs them
-            self.actions.append(low_level_instruction)
+            # Store the actual PyAutoGUI commands so agent can see what it executed
+            # Join multiple commands with " -> " if there are multiple
+            pyautogui_summary = " -> ".join(pyautogui_code) if pyautogui_code else low_level_instruction
+            self.actions.append(pyautogui_summary)
             self.action_coordinates.append(original_coords)
 
         # Increment step counter for next iteration (works with or without history)

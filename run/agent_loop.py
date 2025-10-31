@@ -19,7 +19,6 @@ load_dotenv() # load api key
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from agents.qwen3vl_agent import Qwen3VLAgent
-from agents.uitars_agent import UITARSAgent
 from envs.miniwob_wrapper import MiniWoBWrapper
 from envs.miniwob_executor import parse_pyautogui_to_env
 from eval.metrics import EpisodeMeter, compute_metrics
