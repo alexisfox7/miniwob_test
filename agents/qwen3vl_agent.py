@@ -130,7 +130,7 @@ class Qwen3VLAgent:
             self.screenshots.append(processed_image)
 
         # Save screenshot to debug directory for inspection
-        debug_dir = "debug_screenshots"
+        debug_dir = "debug/screenshots"
         os.makedirs(debug_dir, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         screenshot_path = os.path.join(debug_dir, f"step_{self.step_counter:03d}_{timestamp}.png")
@@ -497,7 +497,7 @@ Based on your previous attempts shown above and the current screenshot, generate
 
         # Debug: save messages and context before sending to model
         try:
-            debug_dir = "./debug_logs"
+            debug_dir = "./debug/logs"
             os.makedirs(debug_dir, exist_ok=True)
 
             # Save the full prompt with context

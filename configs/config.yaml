@@ -83,7 +83,7 @@ tasks:
   - "count-shape"
   - "identify-shape"
 
-log_dir: "logs"
+log_dir: "debug/logs"
 
 # Visual indicators: show a circle where the agent clicks
 visual_indicators: false
