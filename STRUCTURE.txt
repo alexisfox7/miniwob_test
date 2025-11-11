@@ -1,0 +1,36 @@
+miniwob_test/
+├── src/                           🔧 Source Code
+│   ├── agents/                    - Agent implementations
+│   ├── envs/                      - Environment wrappers
+│   ├── eval/                      - Metrics & evaluation
+│   └── run/                       - Execution scripts
+│
+├── examples/                      📘 Examples & Demos
+│   ├── tasks/                     - Task definitions (YAML)
+│   └── test_app/                  - Test React application
+│
+├── tests/                         🧪 Tests
+│   └── test_react_wrapper.py     - Wrapper tests
+│
+├── configs/                       ⚙️ Configuration
+│   └── config.yaml                - Agent settings
+│
+├── docs/                          📚 Documentation
+│   ├── QUICKSTART_REACT.md        - Quick start guide
+│   ├── README_REACT_WEBSITES.md   - Complete guide
+│   ├── REACT_WEBSITE_SETUP.md     - Architecture details
+│   └── IMPLEMENTATION_SUMMARY.md  - Implementation notes
+│
+├── old/                           🗄️ Legacy Files
+│   ├── miniwob-plusplus/          - Original MiniWoB++
+│   ├── miniwob_wrapper.py         - Old wrapper
+│   └── README.md                  - Legacy docs
+│
+├── .claude/                       🤖 Claude Configuration
+│   └── claude.md                  - Project guidelines
+│
+├── README.md                      📖 Main README
+├── test_installation.py           ✅ Installation test
+├── requirements.txt               📦 Dependencies
+├── NEW_STRUCTURE.md               📝 Structure guide
+└── .env                           🔑 API keys (not in git)

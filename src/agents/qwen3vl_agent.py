@@ -20,7 +20,7 @@ from google.api_core.exceptions import (
     InternalServerError,
     BadRequest,
 ) 
-from agents.qwen_vl_utils import smart_resize
+from src.agents.qwen_vl_utils import smart_resize
 
 
 # Module-level logger

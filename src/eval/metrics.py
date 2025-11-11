@@ -95,8 +95,10 @@ class EpisodeMeter:
     def _save_log(self, result: Dict):
         """Save detailed episode log to file."""
         timestamp = self.episode_start.strftime("%Y%m%d_%H%M%S_%f")
+        # Clean task_id for use in filename (replace / and other invalid chars)
+        clean_task_id = self.task_id.replace('/', '_').replace('\\', '_').replace('.yaml', '')
         # Include episode number in filename for easy identification
-        log_filename = f"{self.task_id}_ep{self.episode_num:03d}_{timestamp}.json"
+        log_filename = f"{clean_task_id}_ep{self.episode_num:03d}_{timestamp}.json"
         log_path = os.path.join(self.log_dir, log_filename)
 
         log_data = {

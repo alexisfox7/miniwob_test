@@ -6,8 +6,9 @@ headless: true
 agent_type: "qwen3vl"
 
 # OpenRouter models
-#model: "qwen/qwen3-vl-8b-instruct"
-model: "qwen/qwen3-vl-235b-a22b-instruct"
+# Recommended for React websites: simpler models work well
+model: "qwen/qwen3-vl-8b-instruct"
+#model: "qwen/qwen3-vl-235b-a22b-instruct"
 #   - "qwen/qwen3-vl-8b-instruct"
 #   - "qwen/qwen3-vl-30b-a3b-thinking"
 #   - "qwen/qwen3-vl-30b-a3b-instruct"
@@ -30,7 +31,8 @@ coordinate_type: "relative"
 
 # structured thoughts: observation -> thought -> action format
 # improves performance & helps interpret result
-enable_structured_thoughts: true
+# Set to false for React websites - simpler format works better
+enable_structured_thoughts: false
 
 # DEPRECATED
 # explicit reflection: use more directive prompt to force failure detection

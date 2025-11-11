@@ -16,12 +16,13 @@ from dotenv import load_dotenv
 
 load_dotenv() # load api key
 
-sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
-from agents.qwen3vl_agent import Qwen3VLAgent
-from envs.miniwob_wrapper import MiniWoBWrapper
-from envs.miniwob_executor import parse_pyautogui_to_env
-from eval.metrics import EpisodeMeter, compute_metrics
+from src.agents.qwen3vl_agent import Qwen3VLAgent
+from old.miniwob_wrapper import MiniWoBWrapper
+from src.envs.react_website_wrapper import ReactWebsiteWrapper
+from src.envs.miniwob_executor import parse_pyautogui_to_env
+from src.eval.metrics import EpisodeMeter, compute_metrics
 
 
 # Configure logging with better formatting
@@ -67,27 +68,33 @@ def load_tasks_from_envlist(envlist_path: str) -> List[str]:
     return tasks
 
 
-def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
+def run_episode(task_id: str, cfg: Dict, episode_num: int = 0, env_type: str = "miniwob") -> Dict:
     """
-    Run a single episode of a MiniWoB++ task.
+    Run a single episode of a task.
 
     Args:
-        task_id: The MiniWoB++ task identifier
+        task_id: The task identifier (MiniWoB task ID or path to YAML file)
         cfg: Configuration dictionary
         episode_num: Episode number for logging
+        env_type: Type of environment ("miniwob" or "react")
 
     Returns:
         Dictionary with episode results
     """
     logger.info(f"Starting episode {episode_num + 1} for task: {task_id}")
 
-    # init env
-    env = MiniWoBWrapper(
-        task_id=task_id,
-        seed=cfg.get("seed", 0) + episode_num,
-        headless=cfg.get("headless", False),
-        visual_indicators=cfg.get("visual_indicators", False)
-    )
+    # init env based on type
+    if env_type == "react":
+        # Load React website task from YAML
+        env = ReactWebsiteWrapper(task_path=task_id)
+    else:
+        # Use MiniWoB++ environment
+        env = MiniWoBWrapper(
+            task_id=task_id,
+            seed=cfg.get("seed", 0) + episode_num,
+            headless=cfg.get("headless", False),
+            visual_indicators=cfg.get("visual_indicators", False)
+        )
 
     # init agent based on agent_type
     agent_type = cfg.get("agent_type", "qwen3vl")
@@ -213,7 +220,7 @@ def run_episode(task_id: str, cfg: Dict, episode_num: int = 0) -> Dict:
 
 def main():
     """Main entry point."""
-    parser = argparse.ArgumentParser(description="Run Qwen3VL agent on MiniWoB++ tasks")
+    parser = argparse.ArgumentParser(description="Run Qwen3VL agent on MiniWoB++ tasks or React websites")
     parser.add_argument(
         "--config",
         type=str,
@@ -224,7 +231,7 @@ def main():
         "--task",
         type=str,
         default=None,
-        help="Task ID to run (overrides config)"
+        help="Task ID to run (MiniWoB task ID or path to YAML file for --react mode)"
     )
     parser.add_argument(
         "--num-episodes",
@@ -242,6 +249,11 @@ def main():
         "--use-envlist",
         action="store_true",
         help="Load tasks from envlist.txt instead of config file"
+    )
+    parser.add_argument(
+        "--react",
+        action="store_true",
+        help="Use React website mode (tasks are YAML files, not MiniWoB task IDs)"
     )
     parser.add_argument(
         "--headless",
@@ -264,6 +276,10 @@ def main():
     elif args.headed:
         cfg["headless"] = False
 
+    # Determine environment type
+    env_type = "react" if args.react else "miniwob"
+    logger.info(f"Environment type: {env_type}")
+
     # get tasks
     if args.task:
         # Single task specified via command line
@@ -273,6 +289,15 @@ def main():
         logger.info(f"Loading tasks from {args.envlist}")
         tasks = load_tasks_from_envlist(args.envlist)
         logger.info(f"Loaded {len(tasks)} tasks from envlist")
+    elif args.react:
+        # For React mode, look for YAML files in examples/tasks/ directory
+        tasks_dir = Path("examples/tasks")
+        if tasks_dir.exists():
+            tasks = [str(p) for p in tasks_dir.glob("*.yaml") if p.name != "example_task.yaml"]
+            logger.info(f"Found {len(tasks)} React task files in {tasks_dir}")
+        else:
+            logger.error(f"Tasks directory not found: {tasks_dir}")
+            tasks = []
     else:
         # Load tasks from config file
         tasks = cfg.get("tasks", ["miniwob/click-button-v1"])
@@ -347,7 +372,7 @@ def main():
         task_results = []
         for episode_num in range(args.num_episodes):
             try:
-                result = run_episode(task_id, cfg, episode_num)
+                result = run_episode(task_id, cfg, episode_num, env_type=env_type)
                 task_results.append(result)
                 all_results.append(result)
             except Exception as e:

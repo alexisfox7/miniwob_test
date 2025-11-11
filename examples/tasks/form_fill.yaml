@@ -1,0 +1,22 @@
+# Form Fill Task
+# Fill out a form with name and email, then submit
+
+task_id: "form-fill"
+url: "http://localhost:3000/index.html"
+screen_size: [1024, 768]
+instruction: "Select 'Form Fill' from dropdown, fill the form with name 'John Doe' and email 'john@example.com', then click Submit"
+
+success_conditions:
+  type: "element_exists"
+  value: ".success-message"
+  timeout_seconds: 60
+
+reset_strategy: "navigate_to_url"
+
+reset_config:
+  wait_after_reset: 2.0
+  ready_element: "#root"
+  ready_timeout: 10.0
+
+headless: false
+visual_indicators: true

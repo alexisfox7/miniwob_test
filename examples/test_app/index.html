@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test React App - Simple Tasks</title>
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+                'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+                sans-serif;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 12px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            padding: 40px;
+            max-width: 600px;
+            width: 100%;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 32px;
+        }
+
+        .task-instruction {
+            color: #666;
+            margin-bottom: 30px;
+            font-size: 16px;
+            padding: 15px;
+            background: #f8f9fa;
+            border-left: 4px solid #667eea;
+            border-radius: 4px;
+        }
+
+        .task-selector {
+            margin-bottom: 30px;
+        }
+
+        .task-selector label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: #333;
+        }
+
+        .task-selector select {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 16px;
+            cursor: pointer;
+            transition: border-color 0.3s;
+        }
+
+        .task-selector select:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .task-content {
+            margin-top: 30px;
+        }
+
+        button {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 15px 30px;
+            font-size: 18px;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+            font-weight: 600;
+        }
+
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+        }
+
+        button:active {
+            transform: translateY(0);
+        }
+
+        input[type="text"],
+        input[type="email"] {
+            width: 100%;
+            padding: 12px;
+            margin-bottom: 15px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 16px;
+            transition: border-color 0.3s;
+        }
+
+        input[type="text"]:focus,
+        input[type="email"]:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .success-message {
+            margin-top: 20px;
+            padding: 20px;
+            background: #d4edda;
+            border: 2px solid #28a745;
+            border-radius: 8px;
+            color: #155724;
+            font-weight: 600;
+            text-align: center;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 600;
+            color: #333;
+        }
+
+        .button-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 15px;
+            margin-top: 20px;
+        }
+
+        .grid-button {
+            padding: 20px;
+            background: #f8f9fa;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-size: 16px;
+        }
+
+        .grid-button:hover {
+            background: #e9ecef;
+            border-color: #667eea;
+        }
+
+        .grid-button.correct {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState } = React;
+
+        function App() {
+            const [currentTask, setCurrentTask] = useState('click-button');
+            const [success, setSuccess] = useState(false);
+            const [formData, setFormData] = useState({ name: '', email: '' });
+
+            const tasks = {
+                'click-button': {
+                    title: 'Click Button Task',
+                    instruction: 'Click the Submit button',
+                    component: <ClickButtonTask onSuccess={() => setSuccess(true)} />
+                },
+                'form-fill': {
+                    title: 'Form Fill Task',
+                    instruction: 'Fill the form with name "John Doe" and email "john@example.com", then click Submit',
+                    component: <FormFillTask onSuccess={() => setSuccess(true)} formData={formData} setFormData={setFormData} />
+                },
+                'find-button': {
+                    title: 'Find Correct Button',
+                    instruction: 'Click the purple button',
+                    component: <FindButtonTask onSuccess={() => setSuccess(true)} />
+                }
+            };
+
+            const handleTaskChange = (e) => {
+                setCurrentTask(e.target.value);
+                setSuccess(false);
+                setFormData({ name: '', email: '' });
+            };
+
+            const task = tasks[currentTask];
+
+            return (
+                <div className="container">
+                    <h1>Test Task Interface</h1>
+
+                    <div className="task-selector">
+                        <label htmlFor="task-select">Select Task:</label>
+                        <select id="task-select" value={currentTask} onChange={handleTaskChange}>
+                            <option value="click-button">Click Button</option>
+                            <option value="form-fill">Form Fill</option>
+                            <option value="find-button">Find Correct Button</option>
+                        </select>
+                    </div>
+
+                    <div className="task-instruction">
+                        <strong>Task:</strong> {task.instruction}
+                    </div>
+
+                    <div className="task-content">
+                        {task.component}
+                    </div>
+
+                    {success && (
+                        <div className="success-message">
+                            ✓ Success! Task completed correctly.
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        function ClickButtonTask({ onSuccess }) {
+            return (
+                <div>
+                    <button onClick={onSuccess}>Submit</button>
+                </div>
+            );
+        }
+
+        function FormFillTask({ onSuccess, formData, setFormData }) {
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                // Check if form is filled correctly
+                if (formData.name.toLowerCase().includes('john') &&
+                    formData.name.toLowerCase().includes('doe') &&
+                    formData.email.toLowerCase() === 'john@example.com') {
+                    onSuccess();
+                }
+            };
+
+            return (
+                <form onSubmit={handleSubmit}>
+                    <div className="form-group">
+                        <label htmlFor="name">Name:</label>
+                        <input
+                            type="text"
+                            id="name"
+                            value={formData.name}
+                            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                            placeholder="Enter your name"
+                        />
+                    </div>
+                    <div className="form-group">
+                        <label htmlFor="email">Email:</label>
+                        <input
+                            type="email"
+                            id="email"
+                            value={formData.email}
+                            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                            placeholder="Enter your email"
+                        />
+                    </div>
+                    <button type="submit">Submit</button>
+                </form>
+            );
+        }
+
+        function FindButtonTask({ onSuccess }) {
+            const buttons = [
+                { label: 'Red', color: '#dc3545' },
+                { label: 'Blue', color: '#007bff' },
+                { label: 'Green', color: '#28a745' },
+                { label: 'Purple', color: '#764ba2', correct: true },
+                { label: 'Orange', color: '#fd7e14' },
+                { label: 'Yellow', color: '#ffc107' },
+            ];
+
+            const handleClick = (button) => {
+                if (button.correct) {
+                    onSuccess();
+                }
+            };
+
+            return (
+                <div className="button-grid">
+                    {buttons.map((button, index) => (
+                        <button
+                            key={index}
+                            className={button.correct ? 'grid-button correct' : 'grid-button'}
+                            onClick={() => handleClick(button)}
+                            style={{ background: button.color, color: 'white', border: 'none' }}
+                        >
+                            {button.label}
+                        </button>
+                    ))}
+                </div>
+            );
+        }
+
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+</body>
+</html>

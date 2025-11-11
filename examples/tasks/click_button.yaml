@@ -1,0 +1,22 @@
+# Simple Click Button Task
+# A basic task to test the system works
+
+task_id: "click-button"
+url: "http://localhost:3000/index.html"
+screen_size: [1024, 768]
+instruction: "Click the Submit button"
+
+success_conditions:
+  type: "element_exists"
+  value: ".success-message"
+  timeout_seconds: 30
+
+reset_strategy: "navigate_to_url"
+
+reset_config:
+  wait_after_reset: 2.0
+  ready_element: "#root"
+  ready_timeout: 10.0
+
+headless: false
+visual_indicators: true

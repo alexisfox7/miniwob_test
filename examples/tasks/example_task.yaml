@@ -1,0 +1,59 @@
+# Example Task Definition for Custom React Websites
+# This is a template showing all available options
+
+task_id: "example-task"
+
+# URL to navigate to when starting the task
+url: "http://localhost:3000"
+1
+# Screen dimensions [width, height] in pixels
+# Common sizes: [1280, 800], [1920, 1080], [1024, 768]
+screen_size: [1280, 800]
+
+# Task instruction shown to the agent
+# This is what the agent will try to accomplish
+instruction: "Click the submit button"
+
+# Success detection configuration
+success_conditions:
+  # Detection type: "url_contains", "url_equals", "element_exists",
+  #                 "element_not_exists", "timeout", "manual"
+  type: "url_contains"
+
+  # Value depends on type:
+  # - url_contains/url_equals: URL string or pattern to match
+  # - element_exists/element_not_exists: CSS selector
+  # - timeout: seconds (number)
+  # - manual: not used
+  value: "/success"
+
+  # Maximum time in seconds before task is considered failed
+  timeout_seconds: 30
+
+  # (Optional) Additional check - element that must exist for success
+  # require_element: ".success-message"
+
+  # (Optional) Wait time after action before checking success (seconds)
+  # check_delay: 0.5
+
+# How to reset the environment between episodes
+# Options: "navigate_to_url", "clear_state", "restart_browser"
+reset_strategy: "navigate_to_url"
+
+# (Optional) Additional reset configuration
+reset_config:
+  # Wait time after reset before considering page ready (seconds)
+  wait_after_reset: 2.0
+
+  # CSS selector of element that must exist for page to be considered loaded
+  # If not specified, will just wait for document.readyState === 'complete'
+  ready_element: "#root"
+
+  # Maximum time to wait for page ready (seconds)
+  ready_timeout: 10.0
+
+# (Optional) Headless mode - run browser without GUI
+headless: false
+
+# (Optional) Visual indicators - draw circles where agent clicks
+visual_indicators: false
